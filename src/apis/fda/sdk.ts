@@ -64,13 +64,14 @@ const api = createClient({
 interface SearchOpts { search?: string; limit?: number; skip?: number }
 
 /**
- * Normalize FDA search syntax: convert `+AND+`, `+OR+`, `+NOT+` to spaces
- * so the shared client's encodeURIComponent doesn't break them.
- * The FDA API accepts `%20` (space) in place of `+` for query operators.
+ * Normalize FDA search syntax: replace `+` outside quoted phrases with spaces
+ * so the shared client's encodeURIComponent doesn't break query operators or
+ * date ranges (e.g. `+AND+`, `+AND+NOT+`, `+OR+`, `+TO+`).
+ * The FDA API accepts `%20` (space) in place of `+` outside quoted phrases.
  */
 function normSearch(search?: string): string | undefined {
   if (!search) return search;
-  return search.replace(/\+AND\+/g, " AND ").replace(/\+OR\+/g, " OR ").replace(/\+NOT\+/g, " NOT ");
+  return search.replace(/"(?:\\.|[^"\\])*"|\+/g, (m) => (m === "+" ? " " : m));
 }
 
 /** Generic search for any OpenFDA endpoint. */
