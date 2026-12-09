@@ -123,7 +123,7 @@ Full documentation at **[lzinga.github.io/us-gov-open-data-mcp](https://lzinga.g
 | Category | APIs |
 |----------|------|
 | **Economic** | Treasury, FRED, BLS, BEA, EIA |
-| **Legislative** | Congress.gov, Federal Register, GovInfo, Regulations.gov |
+| **Legislative** | Congress.gov, Federal Register, GovInfo, Regulations.gov, Vaquill AI (optional, needs `VAQUILL_API_KEY`) |
 | **Financial** | FEC, Senate Lobbying, SEC, FDIC, CFPB |
 | **Spending & Procurement** | USAspending, Open Payments, GSA CALC+ |
 | **Health & Safety** | CDC, FDA, CMS, ClinicalTrials.gov, NIH, NHTSA, DOL |

@@ -55,4 +55,5 @@ export * as usdaFooddata from "./usda-fooddata/sdk.js";
 export * as usdaNass from "./usda-nass/sdk.js";
 export * as usgs from "./usgs/sdk.js";
 export * as uspto from "./uspto/sdk.js";
+export * as vaquill from "./vaquill/sdk.js";
 export * as worldBank from "./world-bank/sdk.js";

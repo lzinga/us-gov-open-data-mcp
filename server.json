@@ -97,6 +97,13 @@
           "format": "string"
         },
         {
+          "name": "VAQUILL_API_KEY",
+          "description": "Vaquill AI API key (optional module: US statutes, regulations and case law text)",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
           "name": "LDA_API_KEY",
           "description": "Senate Lobbying Disclosure (lda.gov) API key (optional; raises rate limits)",
           "isRequired": false,
