@@ -215,6 +215,8 @@ npm install us-gov-open-data-mcp
 
 ### Usage
 
+The FRED example below requires `FRED_API_KEY` in the environment of the Node.js process running your script. See [API Keys](/guide/api-keys) for other modules.
+
 ```typescript
 // Import individual modules
 import { getObservations } from "us-gov-open-data-mcp/sdk/fred";
