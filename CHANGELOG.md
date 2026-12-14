@@ -5,6 +5,8 @@ This file lists what upgrading requires.
 
 ## Unreleased
 
+## 2026.10.8 (2026-10-08)
+
 ### Breaking changes
 
 - **Node.js 22 or later is required.** Node 18 and 20 are no longer supported (Node 20 reached end of life in April 2026).
