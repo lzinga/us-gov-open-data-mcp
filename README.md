@@ -95,6 +95,8 @@ Once connected, ask your AI assistant natural language questions:
 npm install us-gov-open-data-mcp
 ```
 
+The FRED example below requires `FRED_API_KEY` in the environment of the Node.js process running your script. The MCP client's `env` settings apply only to the MCP server process.
+
 ```typescript
 import { getObservations } from "us-gov-open-data-mcp/sdk/fred";
 import { searchBills } from "us-gov-open-data-mcp/sdk/congress";
