@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { latestAcs5Year } from "../src/apis/census/sdk.js";
+import { latestAcs5Year, latestPublishedAcs5Year } from "../src/apis/census/sdk.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -40,6 +40,61 @@ describe("latestAcs5Year", () => {
   it("is two years back until December, then one", () => {
     expect(latestAcs5Year(new Date("2026-09-28T00:00:00Z"))).toBe(2024);
     expect(latestAcs5Year(new Date("2026-12-15T00:00:00Z"))).toBe(2025);
+  });
+});
+
+describe("latestPublishedAcs5Year", () => {
+  const DEC_1 = new Date("2026-12-01T12:00:00Z");
+
+  /** Census stub where only the listed ACS 5-year vintages exist. */
+  function stubPublished(years: number[], profileRow = LA) {
+    const urls: URL[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (u: string) => {
+      const url = new URL(u);
+      urls.push(url);
+      const year = Number(url.pathname.split("/")[2]);
+      if (!years.includes(year)) return new Response("error: unknown/unsupported geography heirarchy", { status: 404 });
+      if (url.searchParams.get("get") === "NAME") return new Response(JSON.stringify([["NAME", "us"], ["United States", "1"]]), { status: 200 });
+      return new Response(JSON.stringify([[...HEADERS, "state"], [...profileRow, "06"]]), { status: 200 });
+    }));
+    return urls;
+  }
+
+  it("falls back a year in December until the new release is published", async () => {
+    vi.stubEnv("CENSUS_API_KEY", "k");
+    stubPublished([2024]);
+    expect(await latestPublishedAcs5Year(DEC_1)).toBe(2024);
+  });
+
+  it("uses the new release once the API serves it", async () => {
+    vi.stubEnv("CENSUS_API_KEY", "k");
+    stubPublished([2024, 2025]);
+    expect(await latestPublishedAcs5Year(DEC_1)).toBe(2025);
+  });
+
+  it("checks publication once per candidate year", async () => {
+    vi.stubEnv("CENSUS_API_KEY", "k");
+    const urls = stubPublished([2024]);
+    await latestPublishedAcs5Year(DEC_1);
+    await latestPublishedAcs5Year(DEC_1);
+    expect(urls.filter(u => u.searchParams.get("for") === "us:1")).toHaveLength(1);
+  });
+
+  it("does not cache a failed check that isn't a 404", async () => {
+    vi.stubEnv("CENSUS_API_KEY", "k");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("bad key", { status: 400 })));
+    await expect(latestPublishedAcs5Year(DEC_1)).rejects.toThrow(/HTTP 400/);
+    stubPublished([2024, 2025]);
+    expect(await latestPublishedAcs5Year(DEC_1)).toBe(2025);
+  });
+
+  it("profiles default to the published year, while an unpublished explicit year stays an error", async () => {
+    const candidate = latestAcs5Year();
+    const urls = stubPublished([candidate - 1]);
+    const out = await profile({ zcta: "90210" });
+    expect(out.record.year).toBe(candidate - 1);
+    expect(urls.at(-1)!.pathname).toBe(`/data/${candidate - 1}/acs/acs5`);
+    await expect(profile({ zcta: "90210", year: candidate })).rejects.toThrow(/HTTP 404/);
   });
 });
 
