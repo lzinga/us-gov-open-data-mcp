@@ -99,6 +99,8 @@ No API key required.
 
 ### Search Bills and Get Vote Details
 
+Set `DATA_GOV_API_KEY` in the environment running this example for the bill queries.
+
 ```typescript
 import {
   searchBills,
@@ -107,7 +109,7 @@ import {
 } from "us-gov-open-data-mcp/sdk/congress";
 
 // Search for bills about AI
-const bills = await searchBills({ query: "artificial intelligence", congress: 118 });
+const { bills } = await searchBills({ query: "artificial intelligence", congress: 118 });
 for (const b of bills) {
   console.log(`${b.type}${b.number}: ${b.title}`);
 }
@@ -117,7 +119,7 @@ const details = await getBillDetails(118, "hr", 2882);
 console.log(details);
 
 // Get a Senate roll call vote with party breakdown
-const vote = await getSenateVotes({ congress: 118, session: 1, rollCallNumber: 325 });
+const vote = await getSenateVotes({ congress: 118, session: 1, vote_number: 325 });
 console.log(vote);
 ```
 
