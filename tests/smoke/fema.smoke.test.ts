@@ -34,13 +34,17 @@ describe("FEMA NFIP claims (live)", () => {
     for (const event of res.meta.floodEvents) expect(event).toMatch(/\bEarl\b/);
   }, 60_000);
 
-  it("finds a word FEMA runs into a longer name ('Kona' in '2026-03-KonaStorm')", async () => {
+  // Which branch matches depends on FEMA's current event labels (a whole-word "Kona ..." label now exists);
+  // tests/fema-nfip.test.ts covers the within-names fallback deterministically.
+  it("finds Kona storm claims", async () => {
     const res = await callTool("fema", "fema_nfip_claims", { flood_event: "Kona", limit: 5 }) as {
       data: { total: number }; meta: { floodEventMatch: string; floodEvents: string[] };
     };
-    expect(res.meta.floodEventMatch).toBe("within names");
-    expect(res.data.total).toBeGreaterThan(100);
-    expect(res.meta.floodEvents).toContain("2026-03-KonaStorm");
+    const seen = `${res.meta.floodEventMatch}: ${JSON.stringify(res.meta.floodEvents)}`;
+    expect(["whole word", "within names"], seen).toContain(res.meta.floodEventMatch);
+    expect(res.data.total, seen).toBeGreaterThan(100);
+    expect(res.meta.floodEvents.length, seen).toBeGreaterThan(0);
+    for (const event of res.meta.floodEvents) expect(event, seen).toMatch(/kona/i);
   }, 60_000);
 
   it("accepts a FEMA event name pasted back with its storm type ('Hurricane Georges (Keys)')", async () => {

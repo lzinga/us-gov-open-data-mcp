@@ -187,6 +187,32 @@ export function latestAcs5Year(now = new Date()): number {
   return now.getUTCMonth() === 11 ? now.getUTCFullYear() - 1 : now.getUTCFullYear() - 2;
 }
 
+/** Published-year lookups, keyed by the calendar-based candidate year. */
+const publishedAcs5 = new Map<number, Promise<number>>();
+
+/**
+ * Latest ACS 5-year release that the API actually serves. The calendar guess
+ * from {@link latestAcs5Year} turns over on December 1, but the release lands
+ * on a date within December, so the guess is checked with a one-row query and
+ * falls back a year while the dataset still answers 404.
+ */
+export function latestPublishedAcs5Year(now = new Date()): Promise<number> {
+  const candidate = latestAcs5Year(now);
+  let pending = publishedAcs5.get(candidate);
+  if (!pending) {
+    pending = queryCensus(`${candidate}/acs/acs5`, "NAME", "us:1").then(
+      () => candidate,
+      (err: Error) => {
+        if (/HTTP 404\b/.test(err.message)) return candidate - 1;
+        publishedAcs5.delete(candidate); // don't cache network or key errors
+        throw err;
+      },
+    );
+    publishedAcs5.set(candidate, pending);
+  }
+  return pending;
+}
+
 const baseName = (s: string) => s.toLowerCase().split(",")[0]
   .replace(/\s+(city|town|village|borough|cdp|municipality|county|parish|census area|city and borough)$/, "").trim();
 
@@ -221,7 +247,7 @@ export async function getPlaceProfile(opts: {
   zcta?: string;
   year?: number;
 }): Promise<PlaceProfile> {
-  const year = opts.year ?? latestAcs5Year();
+  const year = opts.year ?? await latestPublishedAcs5Year();
   let forGeo: string;
   let inGeo: string | undefined;
   let geography: PlaceProfile["geography"];
@@ -289,4 +315,5 @@ export async function getPlaceProfile(opts: {
 /** Clear cached responses. */
 export function clearCache(): void {
   api.clearCache();
+  publishedAcs5.clear();
 }

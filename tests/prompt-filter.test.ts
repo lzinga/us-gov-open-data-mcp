@@ -86,7 +86,7 @@ describe("real prompts with only FRED loaded", () => {
     const prompts = await filterPrompts(buildAnalysisPrompts(), allTools, fredTools, ["fred"]);
     expect(prompts.length).toBeGreaterThan(0);
     for (const p of prompts) {
-      const args = Object.fromEntries((p.arguments ?? []).map(a => [a.name, "test-value"]));
+      const args = Object.fromEntries((p.arguments ?? []).map((a: { name: string }) => [a.name, "test-value"]));
       const text = String(await p.load(args as never));
       const offenders = [...mentionedTools(text, allTools)].filter(t => !fredTools.has(t));
       expect(offenders, p.name).toEqual([]);

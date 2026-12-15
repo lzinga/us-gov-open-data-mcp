@@ -221,6 +221,9 @@ const server = new FastMCP({
   logger,
   instructions: buildInstructions(activeModules, { discovery: toolMode === "discovery", toolCount: registry.size }),
   ...(httpAuth?.mode === "token" ? { authenticate: bearerAuthenticator(httpAuth.token) } : {}),
+  // Over HTTP, write to a slow tool call's response stream every 20s so idle timeouts
+  // in front of the server (AWS ALB: 60s) don't drop it. Pointless on stdio.
+  ...(transport === "httpStream" ? { streamKeepalive: { enabled: true, intervalMs: 20_000 } } : {}),
 });
 
 // ─── Register all module tools + prompts ─────────────────────────────

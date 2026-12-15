@@ -10,12 +10,16 @@ const rowsOf = (res: { data?: { columns: string[]; rows: unknown[][] } }) =>
 
 describe("FRED (live)", () => {
   itWithKeys(["FRED_API_KEY"])("fred_series_data units=pc1 returns CPI inflation in percent", async () => {
-    const res = await callTool("fred", "fred_series_data", { series_id: "CPIAUCSL", units: "pc1", limit: 3 });
-    const [latest] = rowsOf(res as never);
-    const value = Number(latest.value);
-    expect(value).toBeGreaterThan(-5); // a year-over-year rate, not an index level (~300+)
-    expect(value).toBeLessThan(20);
+    const res = await callTool("fred", "fred_series_data", { series_id: "CPIAUCSL", units: "pc1", limit: 6 });
     expect(res.meta?.units).toBe("pc1");
+    const rows = rowsOf(res as never);
+    // FRED marks a missing observation with "." (e.g. a delayed release), so check the newest published one.
+    const latest = rows.find(r => r.value !== "." && r.value !== null && Number.isFinite(Number(r.value)));
+    const seen = JSON.stringify(rows.map(r => [r.date, r.value]));
+    expect(latest, `no numeric CPI observation in ${seen}`).toBeDefined();
+    const value = Number(latest!.value);
+    expect(value, `CPI pc1 ${latest!.date} = ${latest!.value}`).toBeGreaterThan(-5); // a year-over-year rate, not an index level (~300+)
+    expect(value, `CPI pc1 ${latest!.date} = ${latest!.value}`).toBeLessThan(20);
   }, 60_000);
 
   itWithKeys(["FRED_API_KEY"])("fred_release_calendar lists upcoming Employment Situation dates", async () => {
