@@ -103,7 +103,14 @@ export const tools: Tool<any, any>[] = [
     execute: async ({ release_id, start_date, end_date, limit }) => {
       const data = await getReleaseDates({ releaseId: release_id, start: start_date, end: end_date, limit });
       const dates = data.release_dates ?? [];
-      if (!dates.length) return emptyResponse(`No release dates found${release_id ? ` for release ${release_id}` : ""}.`);
+      if (!dates.length) {
+        // Late in the year a release can have no future dates until FRED loads the next year's schedule.
+        if (release_id && !start_date) {
+          return emptyResponse(`No upcoming dates for release ${release_id}: FRED may not have its next schedule yet. ` +
+            "Pass start_date (e.g. a year ago) to see recent release dates.");
+        }
+        return emptyResponse(`No release dates found${release_id ? ` for release ${release_id}` : ""}.`);
+      }
       return tableResponse(
         `${dates.length} of ${data.count} release date(s)${release_id ? ` for release ${release_id}` : ""}, ${dates[0].date} to ${dates[dates.length - 1].date}`,
         { rows: dates.map(d => ({ date: d.date, releaseId: d.release_id, release: d.release_name ?? null })), total: data.count },

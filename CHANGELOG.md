@@ -5,6 +5,41 @@ This file lists what upgrading requires.
 
 ## Unreleased
 
+### Changed behavior
+
+- **`epa_facilities` returns only major facilities by default.** `major_only` (default `true`) was silently ignored
+  before, so results included minor facilities too. Pass `major_only: false` for all facilities.
+- **`epa_enforcement` filters by state.** The `state` filter was ignored before, so results came from every state.
+  Cases are now sorted by settlement date, newest first.
+- **NREL requests go to `developer.nlr.gov`**, because the old NREL API domain was retired. Existing `NREL_API_KEY`
+  keys keep working; if you restrict outbound traffic, allow the new host.
+- `census_place_profile` defaults to the newest ACS 5-year release the Census API actually serves. In December it
+  used to switch to a release that wasn't published yet and fail with HTTP 404. An explicit `year` is unchanged.
+- FDA searches with date ranges (`[20240101+TO+20241231]`) work; the `+` outside quoted phrases is sent as a space.
+- `fred_release_calendar` explains an empty schedule for one release (FRED may not have the next year's dates yet)
+  and suggests `start_date`.
+- Over `--transport httpStream`, a tool call that runs longer than 20 seconds gets a debug-level
+  `notifications/message` keepalive every 20 seconds, so proxies with idle timeouts (e.g. AWS ALB, 60s) don't drop it.
+- Built on fastmcp 4. Calls naming an unknown tool, prompt or resource get the standard JSON-RPC "invalid params"
+  error (-32602), and the server honours the log level a client sets.
+- The package no longer ships source maps (`.js.map`, `.d.ts.map`); they pointed to source files the package
+  doesn't include. It is 445 files and 2.2 MB unpacked, down from 887 files and 3.6 MB.
+- Security: dependency upgrades clear every `npm audit` finding, including advisories in the MCP SDK, express,
+  hono and undici that affected the HTTP transport.
+
+### New
+
+- Geo module (Census Geocoder and TIGERweb, no API key): `geo_locate` (street address), `geo_point`
+  (coordinates), `geo_zip` and `geo_counties`, returning the FIPS codes and coordinates other modules need.
+- `hometown_report` prompt: from an address or ZIP code to demographics, environment, disasters, housing and
+  representation.
+
+### Contributors
+
+Thanks to [@richardadonnell](https://github.com/richardadonnell) (EPA filters, #38; NREL host, #39),
+[@chenyangsu](https://github.com/chenyangsu) (FDA date ranges, #44) and
+[@ImmortalWhiteIsBack](https://github.com/ImmortalWhiteIsBack) (SDK documentation fixes, #48 and #49).
+
 ## 2026.10.8 (2026-10-08)
 
 ### Breaking changes
