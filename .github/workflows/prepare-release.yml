@@ -55,6 +55,13 @@ jobs:
       - name: Set the MCP Registry listing's version
         run: node scripts/server-json.mjs --write
 
+      # Moves CHANGELOG.md's Unreleased section under this version, in the release
+      # commit, and keeps it as the upgrade notes at the top of the draft release.
+      - name: Roll the changelog
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: node scripts/changelog.mjs --release "$VERSION" --notes-file "$RUNNER_TEMP/upgrade-notes.md"
+
       - name: Build
         run: npm run build
 
@@ -68,7 +75,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json package-lock.json server.json
+          git add package.json package-lock.json server.json CHANGELOG.md
           git diff --cached --quiet || git commit -m "release: v$VERSION"
           git tag -a "v$VERSION" -m "v$VERSION"
           # No --force: the push fails if main moved during the run or the tag
@@ -81,4 +88,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "v$VERSION" --draft --verify-tag --title "v$VERSION" --generate-notes
+        # gh puts the generated notes (merged PRs, grouped by .github/release.yml) after the upgrade notes.
+        run: |
+          gh release create "v$VERSION" --draft --verify-tag --title "v$VERSION" \
+            --notes-file "$RUNNER_TEMP/upgrade-notes.md" --generate-notes

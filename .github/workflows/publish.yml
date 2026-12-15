@@ -116,6 +116,45 @@ jobs:
       - name: Publish to npm
         run: npm publish ./package/*.tgz --provenance --access public
 
+  # Install the version just published from the public registry, as users do,
+  # and run it. Catches a tarball that publishes but doesn't install or start.
+  verify-npm:
+    needs: publish-npm
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22' # the oldest supported Node
+          package-manager-cache: false
+
+      - name: Install and run the published package
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          VERSION="${TAG#v}"
+          cd "$RUNNER_TEMP"
+          # npm can take a moment to serve a just-published version.
+          for attempt in 1 2 3 4 5; do
+            if npm install --no-save --no-audit --no-fund "us-gov-open-data-mcp@$VERSION"; then break; fi
+            [ "$attempt" = 5 ] && { echo "::error::us-gov-open-data-mcp@$VERSION did not install from npm"; exit 1; }
+            echo "Attempt $attempt failed; retrying in 30s."
+            sleep 30
+          done
+          BIN=node_modules/.bin/us-gov-open-data-mcp
+          GOT=$("$BIN" --version)
+          [ "$GOT" = "$VERSION" ] || { echo "::error::--version printed '$GOT', expected $VERSION"; exit 1; }
+          "$BIN" --list-modules --json | node -e '
+            const list = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            if (!Array.isArray(list) || list.length < 40) { console.error("::error::--list-modules listed " + list.length + " modules"); process.exit(1); }
+            console.log(list.length + " modules");
+          '
+          node --input-type=module -e '
+            const sdk = await import("us-gov-open-data-mcp/sdk");
+            if (Object.keys(sdk).length === 0) { console.error("::error::the SDK entry point exports nothing"); process.exit(1); }
+            console.log("SDK exports " + Object.keys(sdk).length + " names");
+          '
+
   publish-github:
     needs: publish-npm
     runs-on: ubuntu-latest

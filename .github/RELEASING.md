@@ -5,15 +5,22 @@ Versions are CalVer `YYYY.M.D` (UTC date). A release takes two workflows.
 1. **Prepare Release**: in Actions, select Prepare Release, then Run workflow on `main`. The workflow:
    - picks the version with [`scripts/release-version.mjs`](../scripts/release-version.mjs)
    - bumps `package.json` and `server.json` (the MCP Registry listing), then builds and tests
+   - moves the Unreleased section of [`CHANGELOG.md`](../CHANGELOG.md) under a `## X (date)` heading with
+     [`scripts/changelog.mjs`](../scripts/changelog.mjs), and leaves an empty Unreleased section
    - commits `release: vX` and pushes the commit together with the annotated tag `vX`. The push is atomic and
      never forced, so it fails if `main` moved during the run.
-   - creates a draft GitHub release with generated notes
-2. **Publish**: review the draft, add the upgrade notes from the Unreleased section of [`CHANGELOG.md`](../CHANGELOG.md)
-   (then give that section the version's heading), and publish it. That runs [`publish.yml`](workflows/publish.yml), which builds and
+   - creates a draft GitHub release: the changelog section under "Upgrading", then the merged PRs (Dependabot's
+     are left out by [`release.yml`](release.yml))
+2. **Publish**: review the draft and publish it. That runs [`publish.yml`](workflows/publish.yml), which builds and
    tests the tag once without credentials, and validates `server.json`. It then publishes that same tarball to npm
    (trusted publishing, with provenance) and to GitHub Packages as `@lzinga/us-gov-open-data-mcp`, and lists the
    version in the [MCP Registry](https://registry.modelcontextprotocol.io) as
    `io.github.lzinga/us-gov-open-data-mcp`. The registry login uses GitHub OIDC, so it needs no secret.
+   Finally it installs the new version from npm on the oldest supported Node and checks `--version`,
+   `--list-modules` and the SDK import.
+
+Write upgrade notes in the Unreleased section of `CHANGELOG.md` as part of each PR that needs them (breaking
+changes, changed behavior, new environment variables), not at release time.
 
 ## Version rules
 
@@ -43,6 +50,11 @@ The MCP Registry needs no setup: the first release that includes `server.json` c
 https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.lzinga/us-gov-open-data-mcp.
 
 ## Troubleshooting
+
+- **"CHANGELOG.md already has a section for X"**: the changelog has a heading for the version being released,
+  usually added by hand. Remove it, or release with a newer version.
+- **The npm install check fails after publishing**: the version is on npm but doesn't install or start. Fix it
+  and cut a new release; npm doesn't allow republishing a version, and `npm deprecate` can warn users off it.
 
 - **`E404 Not Found - PUT https://registry.npmjs.org/us-gov-open-data-mcp`**: npm rejected the credentials.
   Under trusted publishing, this means the publisher settings on npmjs.com don't exactly match the repository,

@@ -1,0 +1,8 @@
+# Generated notes on draft releases (gh release create --generate-notes).
+# Leaves Dependabot's PRs out; hand-made dependency upgrades still appear.
+# Label-based categories can go here once PRs are labeled consistently.
+changelog:
+  exclude:
+    authors:
+      - dependabot
+      - dependabot[bot]
