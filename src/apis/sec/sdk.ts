@@ -378,6 +378,13 @@ export async function getCompanyConcept(
  *   - "CY2023Q1I"   instantaneous / point-in-time (balance-sheet concepts like Assets)
  *
  * Units: "USD" (default), "shares", "USD-per-shares" (e.g. EarningsPerShareBasic).
+ *
+ * Caveat: each row is the value from whichever filing the SEC chose for that company and
+ * period. The row carries no form type or filing date, and the value can differ from the
+ * company's own 10-K in sign or by 1,000x. Example: Spirit AeroSystems (CIK 1364885),
+ * NetIncomeLoss CY2024: frame +2,139,800,000 (10-Q accn 0001364885-25-000011), 10-K
+ * -2,139,800,000 (accn 0001628280-25-009088). Check against companyconcept before relying on
+ * the sign or scale of a single value.
  */
 export async function getFrame(opts: {
   tag: string;
