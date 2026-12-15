@@ -78,4 +78,13 @@ describe("fred_release_calendar", () => {
     expect(urls[0].searchParams.get("release_id")).toBe("50");
     expect(urls[0].searchParams.get("realtime_end")).toBe("9999-12-31");
   });
+
+  it("explains an empty schedule for one release instead of just saying none", async () => {
+    stubFetch({ count: 0, release_dates: [] });
+    const upcoming = await call("fred_release_calendar", { release_id: 50 });
+    expect(upcoming.summary).toMatch(/No upcoming dates for release 50: FRED may not have its next schedule yet\. Pass start_date/);
+    stubFetch({ count: 0, release_dates: [] });
+    const past = await call("fred_release_calendar", { release_id: 50, start_date: "2025-01-01", end_date: "2025-01-31" });
+    expect(past.summary).toBe("No release dates found for release 50.");
+  });
 });

@@ -22,11 +22,20 @@ describe("FRED (live)", () => {
     expect(value, `CPI pc1 ${latest!.date} = ${latest!.value}`).toBeLessThan(20);
   }, 60_000);
 
-  itWithKeys(["FRED_API_KEY"])("fred_release_calendar lists upcoming Employment Situation dates", async () => {
-    const res = await callTool("fred", "fred_release_calendar", { release_id: 50, limit: 3 });
+  // A single release can have no future dates late in the year, until FRED loads the next schedule
+  // (Employment Situation after its early-December release), so upcoming dates are checked across all releases.
+  itWithKeys(["FRED_API_KEY"])("fred_release_calendar lists the next two weeks of releases", async () => {
+    const res = await callTool("fred", "fred_release_calendar", { limit: 20 });
     const dates = rowsOf(res as never).map(r => String(r.date));
-    expect(dates.length).toBeGreaterThan(0);
+    expect(dates.length, res.summary).toBeGreaterThan(0);
     const today = new Date().toISOString().slice(0, 10);
-    for (const d of dates) expect(d >= today).toBe(true);
+    for (const d of dates) expect(d >= today, `${d} is before ${today}`).toBe(true);
+  }, 60_000);
+
+  itWithKeys(["FRED_API_KEY"])("fred_release_calendar lists a past year of Employment Situation dates", async () => {
+    const res = await callTool("fred", "fred_release_calendar", { release_id: 50, start_date: "2025-01-01", end_date: "2025-12-31" });
+    const dates = rowsOf(res as never).map(r => String(r.date));
+    expect(dates.length, `${res.summary} ${JSON.stringify(dates)}`).toBeGreaterThanOrEqual(10); // monthly, less any cancelled
+    for (const d of dates) expect(d.startsWith("2025-"), d).toBe(true);
   }, 60_000);
 });
