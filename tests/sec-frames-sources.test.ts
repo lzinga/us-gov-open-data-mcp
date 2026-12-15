@@ -43,7 +43,7 @@ const COMPANIES: Record<number, { name: string; frame: { accn: string; val: numb
       fy("DEF 14A", "0001628280-26-046310", "2026-07-01", 86_577, "2021-04-01", "2022-03-31")] },
 };
 
-function stubSec(companies = COMPANIES, opts: { failCik?: number } = {}) {
+function stubSec(companies = COMPANIES, opts: { failCik?: number; companyFacts?: Record<number, Fact[]> } = {}) {
   const urls: URL[] = [];
   vi.spyOn(console, "error").mockImplementation(() => {}); // missing-contact warning
   vi.stubGlobal("fetch", vi.fn(async (u: string) => {
@@ -58,6 +58,10 @@ function stubSec(companies = COMPANIES, opts: { failCik?: number } = {}) {
     }
     const cik = Number(/CIK(\d+)/.exec(url.pathname)![1]);
     if (cik === opts.failCik) return new Response("not found", { status: 404 });
+    if (url.pathname.startsWith("/api/xbrl/companyfacts/")) {
+      return new Response(JSON.stringify({ cik, entityName: companies[cik].name,
+        facts: { "us-gaap": { NetIncomeLoss: { label: "Net Income", units: { USD: opts.companyFacts?.[cik] ?? [] } } } } }), { status: 200 });
+    }
     const c = companies[cik];
     const unit = url.pathname.includes("EarningsPerShare") ? "USD/shares" : "USD";
     return new Response(JSON.stringify({ cik, entityName: c.name, units: { [unit]: c.facts } }), { status: 200 });
@@ -80,23 +84,23 @@ describe("sec_concept_across_companies source checks", () => {
     // Frame order was Identiv ($1.62T), TheRealReal (+$236B), Apple, JPMorgan, Restated Co, Universal ($86,577).
     expect(rows.map((r: { company: string }) => r.company)).toEqual(
       ["Apple Inc.", "JPMORGAN CHASE & CO", "UNIVERSAL CORPORATION", "Restated Co", "IDENTIV, INC.", "TheRealReal, Inc."]);
-    expect(byName("Apple Inc.")).toMatchObject({ value: 94_680_000_000, form: "10-K" });
-    expect(byName("IDENTIV, INC.")).toMatchObject({ value: 1_620_000, frameValue: 1_620_000_000_000, form: "10-K/A" });
-    expect(byName("IDENTIV, INC.").note).toMatch(/from a 10-K\/A \(a scale error\); the 10-K filed 2022-03-14 reports 1,620,000\./);
-    expect(byName("JPMORGAN CHASE & CO")).toMatchObject({ value: 48_334_000_000, frameValue: 48_300_000_000, form: "DEF 14A" });
+    expect(byName("Apple Inc.")).toMatchObject({ value: 94_680_000_000, form: "10-K", check: "filed", frameForm: null });
+    expect(byName("IDENTIV, INC.")).toMatchObject({ value: 1_620_000, form: "10-K", check: "corrected", frameValue: 1_620_000_000_000, frameForm: "10-K/A" });
+    expect(byName("IDENTIV, INC.").note).toMatch(/from a 10-K\/A and is a scale error; the 10-K filed 2022-03-14 \(0001564590-22-009897\) reports 1,620,000\./);
+    expect(byName("JPMORGAN CHASE & CO")).toMatchObject({ value: 48_334_000_000, form: "10-K", check: "corrected", frameValue: 48_300_000_000, frameForm: "DEF 14A" });
     expect(byName("JPMORGAN CHASE & CO").note).not.toMatch(/scale/);
-    expect(byName("Restated Co")).toMatchObject({ value: 41_000_000, form: "10-K/A" }); // a real restatement is kept
+    expect(byName("Restated Co")).toMatchObject({ value: 41_000_000, form: "10-K/A", check: "filed" }); // a real restatement is kept
     expect(byName("Restated Co").frameValue).toBeNull();
     expect(out.summary).toMatch(/4 frame value\(s\) replaced by the company's 10-K\/10-Q value/); // TheRealReal and Universal too
-    expect(out.meta).toMatchObject({ checkedRows: 6, corrected: 4 });
+    expect(out.meta).toMatchObject({ checkedRows: 6, corrected: 4, unverified: 0 });
   });
 
   it("brings a value that was too small back to its real size", async () => {
     stubSec();
     const { byName } = await frames({ order: "asc", limit: 6 });
-    expect(byName("TheRealReal, Inc.")).toMatchObject({ value: -236_107_000, frameValue: 236_107_000_000, form: "DEF 14A" });
-    expect(byName("UNIVERSAL CORPORATION")).toMatchObject({ value: 86_577_000, frameValue: 86_577 });
-    expect(byName("UNIVERSAL CORPORATION").note).toMatch(/from a DEF 14A \(a scale error\); the 10-K filed 2022-05-27 reports 86,577,000/);
+    expect(byName("TheRealReal, Inc.")).toMatchObject({ value: -236_107_000, form: "10-K", check: "corrected", frameValue: 236_107_000_000, frameForm: "DEF 14A" });
+    expect(byName("UNIVERSAL CORPORATION")).toMatchObject({ value: 86_577_000, check: "corrected", frameValue: 86_577 });
+    expect(byName("UNIVERSAL CORPORATION").note).toMatch(/from a DEF 14A and is a scale error; the 10-K filed 2022-05-27 \(0000102037-22-000015\) reports 86,577,000\./);
   });
 
   it("checks a few rows past the limit so corrected rows leave no gap", async () => {
@@ -110,18 +114,27 @@ describe("sec_concept_across_companies source checks", () => {
     stubSec({
       1845337: { name: "DAY ONE BIOPHARMACEUTICALS, INC.", frame: { accn: "0001193125-26-161471", val: -72_754_000_000 },
         facts: [fy("10-K/A", "0001193125-26-161471", "2026-04-17", -72_754_000_000)] },
-      1144967: { name: "HDFC BANK LIMITED", frame: { accn: "0001193125-23-177990", val: 6_027_900_000 }, facts: {} }, // SEC sends {} for an empty unit
+      2001: { name: "Missing Filing Co", frame: { accn: "0000002001-22-000009", val: 9 }, facts: [fy("10-K", "0000002001-22-000001", "2022-03-01", 9)] },
       2002: { name: "Unreachable Co", frame: { accn: "0000002002-22-000001", val: 5 }, facts: [] },
       2003: { name: "New Co", frame: { accn: "0000002003-22-000001", val: 7 }, facts: [fy("10-K", "0000002003-22-000001", "2022-03-01", 7)] },
     }, { failCik: 2002 });
-    const { byName } = await frames({ limit: 4 });
-    expect(byName("DAY ONE BIOPHARMACEUTICALS, INC.")).toMatchObject({ value: -72_754_000_000, form: "10-K/A" });
-    expect(byName("DAY ONE BIOPHARMACEUTICALS, INC.").note).toMatch(/Only reported in a 10-K\/A; no other 10-K or 10-Q value/);
-    expect(byName("HDFC BANK LIMITED")).toMatchObject({ value: 6_027_900_000, form: "?" });
-    expect(byName("HDFC BANK LIMITED").note).toMatch(/isn't among the company's reported facts/);
+    const { out, byName } = await frames({ limit: 4 });
+    expect(byName("DAY ONE BIOPHARMACEUTICALS, INC.")).toMatchObject({ value: -72_754_000_000, form: "10-K/A", check: "unverified" });
+    expect(byName("DAY ONE BIOPHARMACEUTICALS, INC.").note).toMatch(/Only reported in a 10-K\/A: the company's 10-K\/10-Q don't report NetIncomeLoss for this period/);
+    expect(byName("Missing Filing Co")).toMatchObject({ value: 9, form: "?", check: "unverified" });
+    expect(byName("Missing Filing Co").note).toMatch(/isn't among the company's reported facts/);
+    expect(byName("Unreachable Co")).toMatchObject({ check: "unverified" });
     expect(byName("Unreachable Co").note).toMatch(/Couldn't read the company's filings/);
-    expect(byName("New Co")).toMatchObject({ value: 7, form: "10-K" });
-    expect(byName("New Co").note).toBeNull();
+    expect(byName("New Co")).toMatchObject({ value: 7, form: "10-K", check: "filed", note: null });
+    expect(out.summary).toMatch(/3 couldn't be checked/);
+  });
+
+  it("falls back to companyfacts when companyconcept sends every unit as {} (HDFC Bank)", async () => {
+    const urls = stubSec({ 1144967: { name: "HDFC BANK LIMITED", frame: { accn: "0001193125-23-177990", val: 6_027_900_000, start: "2022-04-01", end: "2023-03-31" }, facts: {} } },
+      { companyFacts: { 1144967: [fy("20-F", "0001193125-23-177990", "2023-07-31", 6_027_900_000, "2022-04-01", "2023-03-31")] } });
+    const { rows } = await frames({ limit: 1 });
+    expect(rows[0]).toMatchObject({ company: "HDFC BANK LIMITED", value: 6_027_900_000, form: "20-F", check: "filed" });
+    expect(urls.map(u => u.pathname)).toContain("/api/xbrl/companyfacts/CIK0001144967.json");
   });
 
   it("asks companyconcept for the frame's unit, spelled the way it lists units", async () => {
@@ -131,7 +144,7 @@ describe("sec_concept_across_companies source checks", () => {
     const t = tools.find(x => x.name === "sec_concept_across_companies")!;
     const out = JSON.parse(await t.execute(t.parameters.parse({ concept: "EarningsPerShareBasic", period: "CY2021", unit: "USD-per-shares" }), {} as never) as string);
     expect(urls[0].pathname).toBe("/api/xbrl/frames/us-gaap/EarningsPerShareBasic/USD-per-shares/CY2021.json");
-    expect(out.data.rows[0][out.data.columns.indexOf("form")]).toBe("10-K"); // found under "USD/shares"
+    expect(out.data.rows[0][out.data.columns.indexOf("check")]).toBe("filed"); // found under "USD/shares"
   });
 
   it("check_sources: false returns the frame as-is with one request", async () => {
@@ -145,11 +158,12 @@ describe("sec_concept_across_companies source checks", () => {
 });
 
 describe("sec_company_concept", () => {
-  it("handles a unit SEC sends as {} instead of a list", async () => {
-    stubSec({ 1144967: { name: "HDFC BANK LIMITED", frame: { accn: "x", val: 1 }, facts: {} } });
+  it("reads companyfacts when companyconcept sends every unit as {} (HDFC Bank)", async () => {
+    stubSec({ 1144967: { name: "HDFC BANK LIMITED", frame: { accn: "x", val: 1 }, facts: {} } },
+      { companyFacts: { 1144967: [fy("20-F", "0001193125-23-177990", "2023-07-31", 6_027_900_000, "2022-04-01", "2023-03-31")] } });
     const { tools } = await import("../src/apis/sec/tools.js");
     const t = tools.find(x => x.name === "sec_company_concept")!;
     const out = JSON.parse(await t.execute(t.parameters.parse({ cik: "1144967", concept: "NetIncomeLoss" }), {} as never) as string);
-    expect(out.summary).toMatch(/HDFC BANK LIMITED .* 0 annual \+ 0 quarterly observations/);
+    expect(out.summary).toMatch(/HDFC BANK LIMITED .* 1 annual \+ 0 quarterly observations \[USD\]/);
   });
 });

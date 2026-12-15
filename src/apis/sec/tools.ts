@@ -250,7 +250,8 @@ export const tools: Tool<any, any>[] = [
       "UNITS: 'USD' (default), 'shares', 'USD-per-shares' (for EarningsPerShareBasic).\n\n" +
       "SOURCES: SEC fills a frame with each company's most recently filed value, so many rows come from proxy " +
       "statements (DEF 14A), which can be rounded or 1,000x off. By default each returned row is checked against the " +
-      "company's own 10-K/10-Q and corrected (original kept as frameValue). A company whose frame value is far too " +
+      "company's own 10-K/10-Q: form is the filing the value comes from, check is filed / confirmed / corrected / " +
+      "unverified, and a corrected row keeps the frame's value as frameValue. A company whose frame value is far too " +
       "small can still be missing from a 'desc' ranking.",
     annotations: { title: "SEC: Concept Across Companies", readOnlyHint: true },
     parameters: z.object({
@@ -278,10 +279,12 @@ export const tools: Tool<any, any>[] = [
       const candidates = sorted.slice(0, check_sources ? limit + Math.min(limit, 10) : limit);
       const checked = check_sources ? await checkFrameRows(candidates, { tag: concept, taxonomy, unit }) : candidates;
       const top = [...checked].sort(rank).slice(0, limit);
-      const corrected = checked.filter(d => "frameValue" in d && d.frameValue !== undefined).length;
+      const corrected = checked.filter(d => (d as Partial<CheckedFrameDatum>).check === "corrected").length;
+      const unverified = checked.filter(d => (d as Partial<CheckedFrameDatum>).check === "unverified").length;
       return tableResponse(
         `${frame.label} (${frame.tag}) ${frame.period} [${frame.unit}]: ${frame.count} companies reported, showing ${order === "asc" ? "lowest" : "highest"} ${top.length}` +
-          (corrected ? `; ${corrected} frame value(s) replaced by the company's 10-K/10-Q value (see note)` : ""),
+          (corrected ? `; ${corrected} frame value(s) replaced by the company's 10-K/10-Q value` : "") +
+          (unverified ? `; ${unverified} couldn't be checked` : "") + (corrected || unverified ? " (see check and note)" : ""),
         {
           rows: top.map(d => {
             const c = d as Partial<CheckedFrameDatum>;
@@ -291,11 +294,11 @@ export const tools: Tool<any, any>[] = [
               value: d.val,
               location: d.loc,
               periodEnd: d.end,
-              ...(check_sources ? { form: c.form ?? null, frameValue: c.frameValue ?? null, note: c.note ?? null } : {}),
+              ...(check_sources ? { form: c.form ?? null, check: c.check ?? null, frameValue: c.frameValue ?? null, frameForm: c.frameForm ?? null, note: c.note ?? null } : {}),
             };
           }),
           total: frame.count,
-          meta: { concept: frame.tag, period: frame.period, unit: frame.unit, ...(check_sources ? { checkedRows: checked.length, corrected } : {}) },
+          meta: { concept: frame.tag, period: frame.period, unit: frame.unit, ...(check_sources ? { checkedRows: checked.length, corrected, unverified } : {}) },
         },
       );
     },
