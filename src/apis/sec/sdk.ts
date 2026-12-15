@@ -404,8 +404,12 @@ export async function getFrame(opts: {
   };
 }
 
-/** Reports whose XBRL values are the company's own financial statements. */
-const PERIODIC_FORM = /^(10-K|10-Q|10-KT|10-QT|20-F|40-F|6-K)(\/A)?$/;
+/**
+ * Reports whose XBRL values are the company's own financial statements. 8-K is
+ * included because its tagged financials are recast statements (earnings
+ * releases on 8-K aren't tagged).
+ */
+const PERIODIC_FORM = /^(10-K|10-Q|10-KT|10-QT|20-F|40-F|6-K|8-K)(\/A)?$/;
 
 /** How a frame row's value was checked against the company's own reports. */
 export type FrameCheck =
@@ -442,7 +446,7 @@ const fmt = (n: number) => n.toLocaleString("en-US");
  * sign lost).
  *
  * A value from any filing other than a periodic report (10-K, 10-Q, 20-F,
- * 40-F, 6-K, their amendments) is replaced by the company's latest periodic-
+ * 40-F, 6-K, an 8-K's recast statements, their amendments) is replaced by the company's latest periodic-
  * report value for the same period. So is a 10-K/A value that is exactly
  * 1,000x or 1,000,000x off it: those amendments are mostly Part III filings
  * that add the proxy's pay-versus-performance table. Any other periodic

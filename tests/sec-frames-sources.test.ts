@@ -115,6 +115,25 @@ describe("sec_concept_across_companies source checks", () => {
     expect(out.meta).toMatchObject({ corrected: 0, disputed: 2 });
   });
 
+  it("treats an 8-K's recast statements as the company's own report", async () => {
+    stubSec({
+      // Recast for a merger accounted for as if it had always happened: the 8-K is the company's latest word.
+      4001: { name: "Recast Co", frame: { accn: "0000004001-23-000031", val: 52_000_000 },
+        facts: [fy("10-K", "0000004001-22-000010", "2022-02-20", 50_000_000), fy("8-K", "0000004001-23-000031", "2023-06-01", 52_000_000)] },
+      // A recast that matches the 10-K.
+      4002: { name: "Same Co", frame: { accn: "0000004002-23-000040", val: 30_000_000 },
+        facts: [fy("10-K", "0000004002-22-000012", "2022-02-25", 30_000_000), fy("8-K", "0000004002-23-000040", "2023-05-15", 30_000_000)] },
+      // A recast exactly 1,000x off the 10-K: kept, but flagged.
+      4003: { name: "Scaled Recast Co", frame: { accn: "0000004003-23-000050", val: 12_000 },
+        facts: [fy("10-K", "0000004003-22-000014", "2022-03-01", 12_000_000), fy("8-K", "0000004003-23-000050", "2023-04-20", 12_000)] },
+    });
+    const { out, byName } = await frames({ limit: 3 });
+    expect(byName("Recast Co")).toMatchObject({ value: 52_000_000, form: "8-K", check: "filed" });
+    expect(byName("Same Co")).toMatchObject({ value: 30_000_000, form: "8-K", check: "filed" });
+    expect(byName("Scaled Recast Co")).toMatchObject({ value: 12_000, form: "8-K", check: "disputed" });
+    expect(out.meta).toMatchObject({ corrected: 0, disputed: 1, unverified: 0 });
+  });
+
   it("brings a value that was too small back to its real size", async () => {
     stubSec();
     const { byName } = await frames({ order: "asc", limit: 6 });
