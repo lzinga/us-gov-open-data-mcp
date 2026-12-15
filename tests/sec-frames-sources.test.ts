@@ -92,7 +92,27 @@ describe("sec_concept_across_companies source checks", () => {
     expect(byName("Restated Co")).toMatchObject({ value: 41_000_000, form: "10-K/A", check: "filed" }); // a real restatement is kept
     expect(byName("Restated Co").frameValue).toBeNull();
     expect(out.summary).toMatch(/4 frame value\(s\) replaced by the company's 10-K\/10-Q value/); // TheRealReal and Universal too
-    expect(out.meta).toMatchObject({ checkedRows: 6, corrected: 4, unverified: 0 });
+    expect(out.meta).toMatchObject({ checkedRows: 6, corrected: 4, disputed: 0, unverified: 0 });
+  });
+
+  it("keeps a 10-K/10-Q value that another 10-K/10-Q puts 1,000x away, and says so", async () => {
+    // Scale errors happen in original reports too, and the wrong one can be either: the frame's value is kept.
+    stubSec({
+      // The frame's 10-K is right; a later 10-K/A tagged the same table in thousands as dollars.
+      3001: { name: "Small Bank Co", frame: { accn: "0000003001-22-000004", val: -183_000 },
+        facts: [fy("10-K", "0000003001-22-000004", "2022-03-30", -183_000), fy("10-K/A", "0000003001-24-000002", "2024-01-15", -183)] },
+      // The frame's 10-Q is the wrong one; nothing in SEC's data says so.
+      3002: { name: "Quarterly Co", frame: { accn: "0000003002-23-000020", val: 2_528 },
+        facts: [fy("10-Q", "0000003002-22-000011", "2022-05-10", 2_528_000), fy("10-Q", "0000003002-23-000020", "2023-05-09", 2_528)] },
+    });
+    const { out, byName } = await frames({ limit: 2 });
+    expect(byName("Small Bank Co")).toMatchObject({ value: -183_000, form: "10-K", check: "disputed" });
+    expect(byName("Small Bank Co").frameValue ?? null).toBeNull();
+    expect(byName("Small Bank Co").note).toMatch(/^The 10-K\/A filed 2024-01-15 \(0000003001-24-000002\) reports -183 for this period, exactly 1,000x different from this 10-K's value\./);
+    expect(byName("Quarterly Co")).toMatchObject({ value: 2_528, form: "10-Q", check: "disputed" });
+    expect(byName("Quarterly Co").note).toMatch(/reports 2,528,000 for this period, exactly 1,000x different/);
+    expect(out.summary).toMatch(/2 where the company's own reports are 1,000x apart \(see check and note\)/);
+    expect(out.meta).toMatchObject({ corrected: 0, disputed: 2 });
   });
 
   it("brings a value that was too small back to its real size", async () => {

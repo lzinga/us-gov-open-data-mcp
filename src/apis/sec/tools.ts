@@ -251,8 +251,10 @@ export const tools: Tool<any, any>[] = [
       "SOURCES: SEC fills a frame with each company's most recently filed value, so many rows come from proxy " +
       "statements (DEF 14A), which can be rounded or 1,000x off. By default each returned row is checked against the " +
       "company's own 10-K/10-Q: form is the filing the value comes from, check is filed / confirmed / corrected / " +
-      "unverified, and a corrected row keeps the frame's value as frameValue. A company whose frame value is far too " +
-      "small can still be missing from a 'desc' ranking.",
+      "disputed / unverified, and a corrected row keeps the frame's value as frameValue. 'disputed' means two of the " +
+      "company's own reports are exactly 1,000x apart and SEC's data doesn't say which is right: the value is shown as " +
+      "filed and the note gives the other one. A company whose frame value is far too small can still be missing from " +
+      "a 'desc' ranking.",
     annotations: { title: "SEC: Concept Across Companies", readOnlyHint: true },
     parameters: z.object({
       concept: z.string().describe("XBRL concept tag, e.g. 'Revenues', 'NetIncomeLoss', 'Assets'"),
@@ -281,10 +283,12 @@ export const tools: Tool<any, any>[] = [
       const top = [...checked].sort(rank).slice(0, limit);
       const corrected = checked.filter(d => (d as Partial<CheckedFrameDatum>).check === "corrected").length;
       const unverified = checked.filter(d => (d as Partial<CheckedFrameDatum>).check === "unverified").length;
+      const disputed = checked.filter(d => (d as Partial<CheckedFrameDatum>).check === "disputed").length;
       return tableResponse(
         `${frame.label} (${frame.tag}) ${frame.period} [${frame.unit}]: ${frame.count} companies reported, showing ${order === "asc" ? "lowest" : "highest"} ${top.length}` +
           (corrected ? `; ${corrected} frame value(s) replaced by the company's 10-K/10-Q value` : "") +
-          (unverified ? `; ${unverified} couldn't be checked` : "") + (corrected || unverified ? " (see check and note)" : ""),
+          (disputed ? `; ${disputed} where the company's own reports are 1,000x apart` : "") +
+          (unverified ? `; ${unverified} couldn't be checked` : "") + (corrected || disputed || unverified ? " (see check and note)" : ""),
         {
           rows: top.map(d => {
             const c = d as Partial<CheckedFrameDatum>;
@@ -298,7 +302,7 @@ export const tools: Tool<any, any>[] = [
             };
           }),
           total: frame.count,
-          meta: { concept: frame.tag, period: frame.period, unit: frame.unit, ...(check_sources ? { checkedRows: checked.length, corrected, unverified } : {}) },
+          meta: { concept: frame.tag, period: frame.period, unit: frame.unit, ...(check_sources ? { checkedRows: checked.length, corrected, disputed, unverified } : {}) },
         },
       );
     },

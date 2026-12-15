@@ -412,6 +412,7 @@ export type FrameCheck =
   | "filed"       // from a 10-K/10-Q-type report, used as filed
   | "confirmed"   // from another filing (e.g. a proxy), equal to the company's 10-K/10-Q value
   | "corrected"   // replaced by the company's 10-K/10-Q value
+  | "disputed"    // kept, but another 10-K/10-Q reports it exactly 1,000x (or 1,000,000x) different
   | "unverified"; // nothing to check it against, or the check failed
 
 /** A frame row, checked against the company's own periodic reports. */
@@ -442,10 +443,14 @@ const fmt = (n: number) => n.toLocaleString("en-US");
  *
  * A value from any filing other than a periodic report (10-K, 10-Q, 20-F,
  * 40-F, 6-K, their amendments) is replaced by the company's latest periodic-
- * report value for the same period. A periodic report's own value is replaced
- * only when it is exactly 1,000x or 1,000,000x off another periodic report's
- * value for that period, since genuine restatements happen. One companyconcept
- * request per row (companyfacts when that comes back empty).
+ * report value for the same period. So is a 10-K/A value that is exactly
+ * 1,000x or 1,000,000x off it: those amendments are mostly Part III filings
+ * that add the proxy's pay-versus-performance table. Any other periodic
+ * report's value is kept: a different value can be a genuine restatement, and
+ * when two 10-K/10-Q reports are exactly 1,000x apart either one can be the
+ * wrong one (scale errors happen in original reports too), so the row is
+ * marked "disputed" with both values in the note. One companyconcept request
+ * per row (companyfacts when that comes back empty).
  */
 export async function checkFrameRows(
   rows: SecFrameDatum[],
@@ -477,9 +482,16 @@ export async function checkFrameRows(
       return periodic ? { ...row, form, check: "filed" } : { ...row, form: own.form, frameForm: form, check: "confirmed" };
     }
     const scaled = isScaleError(own.val, row.val);
-    // A periodic report can restate a figure; only an exact 1,000x or 1,000,000x jump is treated as an error
-    // (e.g. a 10-K/A that adds the proxy's pay-versus-performance table).
+    // A periodic report can restate a figure, so a different value stands.
     if (periodic && !scaled) return { ...row, form, check: "filed" };
+    // Two periodic reports exactly 1,000x apart: replaying published 1,000x conflicts showed the frame's value
+    // was the wrong one only about half the time, except for 10-K/As (Part III amendments with the proxy's
+    // pay-versus-performance table), which were the wrong one every time.
+    if (periodic && form !== "10-K/A") {
+      return { ...row, form, check: "disputed", note: `The ${own.form} filed ${own.filed} (${own.accn}) reports ${fmt(own.val)} for this period, ` +
+        `exactly ${fmt(Math.round(Math.max(Math.abs(own.val / row.val), Math.abs(row.val / own.val))))}x different from this ${form}'s value. ` +
+        "One of them is a scale error in the company's own filing; SEC's data doesn't say which, so the value is shown as filed." };
+    }
     return {
       ...row,
       val: own.val,
