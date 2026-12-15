@@ -13,6 +13,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const UNRELEASED = /^## Unreleased[ \t]*$/m;
+const VERSION = /^\d+\.\d+\.\d+$/;
 
 /**
  * Moves the Unreleased section under a version heading.
@@ -23,9 +24,11 @@ const UNRELEASED = /^## Unreleased[ \t]*$/m;
  * @returns {{ changelog: string, notes: string }} the new file and the released section's body
  */
 export function releaseChangelog(text, version, date) {
+  if (!VERSION.test(version)) throw new Error(`"${version}" is not a plain X.Y.Z version.`);
   const m = UNRELEASED.exec(text);
   if (!m) throw new Error('CHANGELOG.md has no "## Unreleased" heading.');
-  if (new RegExp(`^## ${version.replace(/\./g, "\\.")}\\b`, "m").test(text)) {
+  const heading = `## ${version}`;
+  if (text.split("\n").some(line => line === heading || line.startsWith(`${heading} `))) {
     throw new Error(`CHANGELOG.md already has a section for ${version}.`);
   }
   const bodyStart = m.index + m[0].length;

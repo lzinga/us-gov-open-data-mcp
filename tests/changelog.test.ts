@@ -36,6 +36,17 @@ describe("releaseChangelog", () => {
       .toThrow(/already has a section for 2026\.12\.14/);
   });
 
+  it("refuses a version that isn't plain X.Y.Z", () => {
+    for (const v of ["2026.12", "v2026.12.14", "2026.12.14-2", "(a+)+$", "2026.12.14\\"]) {
+      expect(() => releaseChangelog(`${INTRO}## Unreleased\n\n- A.\n`, v, "2026-12-14")).toThrow(/not a plain X\.Y\.Z/);
+    }
+  });
+
+  it("does not mistake a longer version for the one being released", () => {
+    const text = `${INTRO}## Unreleased\n\n- A.\n\n## 2026.12.141 (2026-12-01)\n\n- Old.\n`;
+    expect(() => releaseChangelog(text, "2026.12.14", "2026-12-14")).not.toThrow();
+  });
+
   it("the repository's CHANGELOG.md has an Unreleased section", () => {
     expect(() => releaseChangelog(readFileSync("CHANGELOG.md", "utf8"), "9999.1.1", "9999-01-01")).not.toThrow();
   });
