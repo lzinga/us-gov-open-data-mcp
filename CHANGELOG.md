@@ -11,6 +11,14 @@ This file lists what upgrading requires.
   before, so results included minor facilities too. Pass `major_only: false` for all facilities.
 - **`epa_enforcement` filters by state.** The `state` filter was ignored before, so results came from every state.
   Cases are now sorted by settlement date, newest first.
+- **`sec_concept_across_companies` checks each row against the company's own reports** (#51). SEC frames use each
+  company's most recently filed value, which is often a proxy statement's pay-versus-performance table, sometimes
+  1,000x off. Values from proxies and 10-K/As are replaced by the company's 10-K/10-Q value before ranking. New
+  columns: `form` (where the value comes from), `check` (`filed`, `confirmed`, `corrected`, `disputed` or
+  `unverified`), `frameValue`, `frameForm` and `note`. `disputed` means two of the company's own reports are exactly
+  1,000x apart; the value is kept as filed. One extra request per row; `check_sources: false` turns it off.
+- `sec_company_concept` reads the company-facts file when SEC's company-concept endpoint returns no values (e.g.
+  HDFC Bank), instead of failing.
 - **NREL requests go to `developer.nlr.gov`**, because the old NREL API domain was retired. Existing `NREL_API_KEY`
   keys keep working; if you restrict outbound traffic, allow the new host.
 - `census_place_profile` defaults to the newest ACS 5-year release the Census API actually serves. In December it
@@ -38,7 +46,8 @@ This file lists what upgrading requires.
 
 Thanks to [@richardadonnell](https://github.com/richardadonnell) (EPA filters, #38; NREL host, #39),
 [@chenyangsu](https://github.com/chenyangsu) (FDA date ranges, #44) and
-[@ImmortalWhiteIsBack](https://github.com/ImmortalWhiteIsBack) (SDK documentation fixes, #48 and #49).
+[@ImmortalWhiteIsBack](https://github.com/ImmortalWhiteIsBack) (SDK documentation fixes, #48 and #49), and to
+[@viftode4](https://github.com/viftode4) for reporting the SEC frames scale errors with data (#51).
 
 ## 2026.10.8 (2026-10-08)
 

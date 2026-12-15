@@ -119,8 +119,9 @@ export interface SecXbrlObservation {
   end?: string;
   val: number;
   accn: string;
-  fy: number;
-  fp: string;
+  /** Null on facts from filings that aren't periodic reports (proxies, 8-Ks). */
+  fy: number | null;
+  fp: string | null;
   form: string;
   filed: string;
   frame?: string;
@@ -315,6 +316,22 @@ export function summarizeFinancials(facts: SecCompanyFacts): {
 }
 
 /**
+ * One company's facts for one concept, by unit. Uses the companyconcept API,
+ * and falls back to companyfacts when that answers with no facts: for some
+ * filers (e.g. HDFC Bank) companyconcept sends every unit as {} although
+ * companyfacts has the data.
+ */
+async function getConceptUnits(cik: string, tag: string, taxonomy: string): Promise<Record<string, SecXbrlObservation[]>> {
+  const lists = (units: Record<string, unknown> | undefined) =>
+    Object.fromEntries(Object.entries(units ?? {}).filter(([, v]) => Array.isArray(v))) as Record<string, SecXbrlObservation[]>;
+  const raw = await dataApi.get<{ units?: Record<string, unknown> }>(`/api/xbrl/companyconcept/CIK${padCik(cik)}/${taxonomy}/${tag}.json`);
+  const units = lists(raw?.units);
+  if (Object.values(units).some(v => v.length)) return units;
+  const facts = await getCompanyFacts(cik);
+  return lists(facts.facts?.[taxonomy]?.[tag]?.units);
+}
+
+/**
  * Get the full reported time series of a single XBRL concept for one company
  * (companyconcept API). Smaller and faster than getCompanyFacts when you only
  * need one metric, and includes the `frame` field linking to the frames API.
@@ -326,13 +343,15 @@ export async function getCompanyConcept(
 ): Promise<SecCompanyConcept | null> {
   const raw = await dataApi.get<{
     cik: number; entityName: string; taxonomy?: string; tag?: string;
-    label?: string; description?: string; units: Record<string, SecXbrlObservation[]>;
+    label?: string; description?: string; units: Record<string, unknown>;
   }>(`/api/xbrl/companyconcept/CIK${padCik(cik)}/${taxonomy}/${tag}.json`);
-  if (!raw || !raw.units) return null;
-  // Prefer USD when a concept reports multiple units (e.g. EPS); else first available.
-  const unit = raw.units["USD"] ? "USD" : Object.keys(raw.units)[0];
+  if (!raw) return null;
+  const units = await getConceptUnits(cik, tag, taxonomy); // cached: no second companyconcept request
+  // Prefer USD when a concept reports multiple units (e.g. EPS); else first with facts.
+  const hasFacts = (u: string) => (units[u]?.length ?? 0) > 0;
+  const unit = hasFacts("USD") ? "USD" : Object.keys(units).find(hasFacts);
   if (!unit) return null;
-  const obs = raw.units[unit] ?? [];
+  const obs = units[unit];
   // Annual: 10-K (domestic), 20-F/40-F (foreign filers), plus amendments (e.g. 10-K/A).
   const isAnnual = (f: string) => /^(10-K|20-F|40-F)/.test(f);
   const isQuarterly = (f: string) => /^10-Q/.test(f);
@@ -383,6 +402,111 @@ export async function getFrame(opts: {
     count: raw.pts ?? data.length,
     data,
   };
+}
+
+/**
+ * Reports whose XBRL values are the company's own financial statements. 8-K is
+ * included because its tagged financials are recast statements (earnings
+ * releases on 8-K aren't tagged).
+ */
+const PERIODIC_FORM = /^(10-K|10-Q|10-KT|10-QT|20-F|40-F|6-K|8-K)(\/A)?$/;
+
+/** How a frame row's value was checked against the company's own reports. */
+export type FrameCheck =
+  | "filed"       // from a 10-K/10-Q-type report, used as filed
+  | "confirmed"   // from another filing (e.g. a proxy), equal to the company's 10-K/10-Q value
+  | "corrected"   // replaced by the company's 10-K/10-Q value
+  | "disputed"    // kept, but another 10-K/10-Q reports it exactly 1,000x (or 1,000,000x) different
+  | "unverified"; // nothing to check it against, or the check failed
+
+/** A frame row, checked against the company's own periodic reports. */
+export interface CheckedFrameDatum extends SecFrameDatum {
+  /** Form of the filing `val` comes from. */
+  form: string;
+  check: FrameCheck;
+  /** Form of the filing the frame took its value from, when that's not `form`. */
+  frameForm?: string;
+  /** The frame's value, when `val` was replaced. */
+  frameValue?: number;
+  note?: string;
+}
+
+const isScaleError = (a: number, b: number) =>
+  a !== 0 && b !== 0 && [1000, 1_000_000].some(f => Math.abs(Math.abs(a / b) - f) < 1e-6 * f || Math.abs(Math.abs(b / a) - f) < 1e-6 * f);
+
+const fmt = (n: number) => n.toLocaleString("en-US");
+
+/**
+ * Checks frame rows against each company's own periodic reports. SEC fills a
+ * frame with the most recently filed value for each company ("last filed"),
+ * so since 2023 many rows come from proxy statements (DEF 14A pay-versus-
+ * performance tables, which restate five years of net income) or 10-K/A
+ * amendments that carry those tables. Those are sometimes rounded, defined
+ * differently, or tagged at the wrong scale (1,000x off, sometimes with the
+ * sign lost).
+ *
+ * A value from any filing other than a periodic report (10-K, 10-Q, 20-F,
+ * 40-F, 6-K, an 8-K's recast statements, their amendments) is replaced by the company's latest periodic-
+ * report value for the same period. So is a 10-K/A value that is exactly
+ * 1,000x or 1,000,000x off it: those amendments are mostly Part III filings
+ * that add the proxy's pay-versus-performance table. Any other periodic
+ * report's value is kept: a different value can be a genuine restatement, and
+ * when two 10-K/10-Q reports are exactly 1,000x apart either one can be the
+ * wrong one (scale errors happen in original reports too), so the row is
+ * marked "disputed" with both values in the note. One companyconcept request
+ * per row (companyfacts when that comes back empty).
+ */
+export async function checkFrameRows(
+  rows: SecFrameDatum[],
+  opts: { tag: string; taxonomy?: string; unit?: string },
+): Promise<CheckedFrameDatum[]> {
+  const taxonomy = opts.taxonomy ?? "us-gaap";
+  const unitKey = (opts.unit ?? "USD").replace(/-per-/g, "/"); // frames "USD-per-shares" = companyconcept "USD/shares"
+  return Promise.all(rows.map(async (row): Promise<CheckedFrameDatum> => {
+    let facts: SecXbrlObservation[];
+    try {
+      facts = (await getConceptUnits(String(row.cik), opts.tag, taxonomy))[unitKey] ?? [];
+    } catch {
+      return { ...row, form: "?", check: "unverified", note: "Couldn't read the company's filings to check this value." };
+    }
+    const samePeriod = (f: SecXbrlObservation) => f.end === row.end && (f.start ?? null) === (row.start ?? null);
+    const form = (facts.find(f => f.accn === row.accn && samePeriod(f)) ?? facts.find(f => f.accn === row.accn))?.form;
+    if (!form) return { ...row, form: "?", check: "unverified", note: "The frame's filing isn't among the company's reported facts, so the value couldn't be checked." };
+    const periodic = PERIODIC_FORM.test(form);
+    // The company's latest other periodic-report value for the same period.
+    const own = facts.filter(f => f.accn !== row.accn && PERIODIC_FORM.test(f.form) && samePeriod(f))
+      .sort((a, b) => a.filed.localeCompare(b.filed)).at(-1);
+    if (!own) {
+      // An original report with nothing else to compare is normal (e.g. the latest year); amendments and proxies aren't.
+      if (periodic && !form.endsWith("/A")) return { ...row, form, check: "filed" };
+      return { ...row, form, check: "unverified", note: `Only reported in a ${form}: the company's 10-K/10-Q don't report ${opts.tag} ` +
+        "for this period (some use another tag, e.g. ProfitLoss), so there's nothing to check it against." };
+    }
+    if (own.val === row.val) {
+      return periodic ? { ...row, form, check: "filed" } : { ...row, form: own.form, frameForm: form, check: "confirmed" };
+    }
+    const scaled = isScaleError(own.val, row.val);
+    // A periodic report can restate a figure, so a different value stands.
+    if (periodic && !scaled) return { ...row, form, check: "filed" };
+    // Two periodic reports exactly 1,000x apart: replaying published 1,000x conflicts showed the frame's value
+    // was the wrong one only about half the time, except for 10-K/As (Part III amendments with the proxy's
+    // pay-versus-performance table), which were the wrong one every time.
+    if (periodic && form !== "10-K/A") {
+      return { ...row, form, check: "disputed", note: `The ${own.form} filed ${own.filed} (${own.accn}) reports ${fmt(own.val)} for this period, ` +
+        `exactly ${fmt(Math.round(Math.max(Math.abs(own.val / row.val), Math.abs(row.val / own.val))))}x different from this ${form}'s value. ` +
+        "One of them is a scale error in the company's own filing; SEC's data doesn't say which, so the value is shown as filed." };
+    }
+    return {
+      ...row,
+      val: own.val,
+      form: own.form,
+      frameForm: form,
+      frameValue: row.val,
+      check: "corrected",
+      note: `The frame's ${fmt(row.val)} is from a ${form}${scaled ? " and is a scale error" : ""}; ` +
+        `the ${own.form} filed ${own.filed} (${own.accn}) reports ${fmt(own.val)}.`,
+    };
+  }));
 }
 
 /** Clear cached responses from both clients. */

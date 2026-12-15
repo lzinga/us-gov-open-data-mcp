@@ -12,9 +12,11 @@ import {
   summarizeFinancials,
   getCompanyConcept,
   getFrame,
+  checkFrameRows,
   resolveCik,
   getInsiderFilings,
   type SecFiling,
+  type CheckedFrameDatum,
 } from "./sdk.js";
 import { tableResponse, listResponse, recordResponse, emptyResponse } from "../../shared/response.js";
 
@@ -245,7 +247,14 @@ export const tools: Tool<any, any>[] = [
       "- 'CY2023' — full calendar year (use for flow concepts: Revenues, NetIncomeLoss)\n" +
       "- 'CY2023Q1' — single quarter (duration)\n" +
       "- 'CY2023Q4I' — instantaneous / point-in-time (use for balance-sheet concepts: Assets, Liabilities, StockholdersEquity)\n\n" +
-      "UNITS: 'USD' (default), 'shares', 'USD-per-shares' (for EarningsPerShareBasic).",
+      "UNITS: 'USD' (default), 'shares', 'USD-per-shares' (for EarningsPerShareBasic).\n\n" +
+      "SOURCES: SEC fills a frame with each company's most recently filed value, so many rows come from proxy " +
+      "statements (DEF 14A), which can be rounded or 1,000x off. By default each returned row is checked against the " +
+      "company's own 10-K/10-Q: form is the filing the value comes from, check is filed / confirmed / corrected / " +
+      "disputed / unverified, and a corrected row keeps the frame's value as frameValue. 'disputed' means two of the " +
+      "company's own reports are exactly 1,000x apart and SEC's data doesn't say which is right: the value is shown as " +
+      "filed and the note gives the other one. A company whose frame value is far too small can still be missing from " +
+      "a 'desc' ranking.",
     annotations: { title: "SEC: Concept Across Companies", readOnlyHint: true },
     parameters: z.object({
       concept: z.string().describe("XBRL concept tag, e.g. 'Revenues', 'NetIncomeLoss', 'Assets'"),
@@ -254,8 +263,9 @@ export const tools: Tool<any, any>[] = [
       unit: z.string().default("USD").describe("Unit of measure: USD, shares, USD-per-shares"),
       order: z.enum(["desc", "asc"]).default("desc").describe("Sort by value: desc (largest first) or asc"),
       limit: z.number().int().min(1).max(200).default(25).describe("Max companies to return (default 25)"),
+      check_sources: z.boolean().default(true).describe("Check each row against the company's 10-K/10-Q and correct values from proxy statements (one extra request per row; default true)"),
     }),
-    execute: async ({ concept, period, taxonomy, unit, order, limit }) => {
+    execute: async ({ concept, period, taxonomy, unit, order, limit, check_sources }) => {
       let frame;
       try {
         frame = await getFrame({ tag: concept, period, taxonomy, unit });
@@ -265,20 +275,34 @@ export const tools: Tool<any, any>[] = [
         }
         throw e;
       }
-      const sorted = [...frame.data].sort((a, b) => order === "asc" ? a.val - b.val : b.val - a.val);
-      const top = sorted.slice(0, limit);
+      const rank = (a: { val: number }, b: { val: number }) => order === "asc" ? a.val - b.val : b.val - a.val;
+      const sorted = [...frame.data].sort(rank);
+      // Check a few more rows than asked for, so ones corrected out of the ranking leave no gap.
+      const candidates = sorted.slice(0, check_sources ? limit + Math.min(limit, 10) : limit);
+      const checked = check_sources ? await checkFrameRows(candidates, { tag: concept, taxonomy, unit }) : candidates;
+      const top = [...checked].sort(rank).slice(0, limit);
+      const corrected = checked.filter(d => (d as Partial<CheckedFrameDatum>).check === "corrected").length;
+      const unverified = checked.filter(d => (d as Partial<CheckedFrameDatum>).check === "unverified").length;
+      const disputed = checked.filter(d => (d as Partial<CheckedFrameDatum>).check === "disputed").length;
       return tableResponse(
-        `${frame.label} (${frame.tag}) ${frame.period} [${frame.unit}]: ${frame.count} companies reported, showing ${order === "asc" ? "lowest" : "highest"} ${top.length}`,
+        `${frame.label} (${frame.tag}) ${frame.period} [${frame.unit}]: ${frame.count} companies reported, showing ${order === "asc" ? "lowest" : "highest"} ${top.length}` +
+          (corrected ? `; ${corrected} frame value(s) replaced by the company's 10-K/10-Q value` : "") +
+          (disputed ? `; ${disputed} where the company's own reports are 1,000x apart` : "") +
+          (unverified ? `; ${unverified} couldn't be checked` : "") + (corrected || disputed || unverified ? " (see check and note)" : ""),
         {
-          rows: top.map(d => ({
-            company: d.entityName,
-            cik: d.cik,
-            value: d.val,
-            location: d.loc,
-            periodEnd: d.end,
-          })),
+          rows: top.map(d => {
+            const c = d as Partial<CheckedFrameDatum>;
+            return {
+              company: d.entityName,
+              cik: d.cik,
+              value: d.val,
+              location: d.loc,
+              periodEnd: d.end,
+              ...(check_sources ? { form: c.form ?? null, check: c.check ?? null, frameValue: c.frameValue ?? null, frameForm: c.frameForm ?? null, note: c.note ?? null } : {}),
+            };
+          }),
           total: frame.count,
-          meta: { concept: frame.tag, period: frame.period, unit: frame.unit },
+          meta: { concept: frame.tag, period: frame.period, unit: frame.unit, ...(check_sources ? { checkedRows: checked.length, corrected, disputed, unverified } : {}) },
         },
       );
     },
