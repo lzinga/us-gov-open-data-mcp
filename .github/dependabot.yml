@@ -9,6 +9,11 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    ignore:
+      # Types must match the oldest supported Node (engines: >=22), or code that
+      # needs a newer Node would type-check. Raise with engines.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       runtime:
         dependency-type: production
@@ -28,6 +33,10 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
+    ignore:
+      # vitepress-plugin-mermaid only supports mermaid 10 and 11; the docs build fails on 12.
+      - dependency-name: mermaid
+        update-types: ["version-update:semver-major"]
     groups:
       docs:
         update-types: [minor, patch]
