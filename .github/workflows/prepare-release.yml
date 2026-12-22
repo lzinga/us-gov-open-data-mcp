@@ -88,7 +88,9 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        # gh puts the generated notes (merged PRs, grouped by .github/release.yml) after the upgrade notes.
+        # The upgrade notes, then GitHub's list of merged PRs (filtered by .github/release.yml) without the owner's name.
         run: |
-          gh release create "v$VERSION" --draft --verify-tag --title "v$VERSION" \
-            --notes-file "$RUNNER_TEMP/upgrade-notes.md" --generate-notes
+          gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="v$VERSION" -q .body > "$RUNNER_TEMP/generated-notes.md"
+          node scripts/release-notes.mjs --owner "$GITHUB_REPOSITORY_OWNER" --upgrade "$RUNNER_TEMP/upgrade-notes.md" \
+            --generated "$RUNNER_TEMP/generated-notes.md" --out "$RUNNER_TEMP/release-notes.md"
+          gh release create "v$VERSION" --draft --verify-tag --title "v$VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
