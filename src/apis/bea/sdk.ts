@@ -197,10 +197,8 @@ function groupByGeoLatest(data: BeaDataRow[], limit = 55) {
     byGeo.get(name)!.push({ year: yr, value });
   }
 
-  const latestYear = data.reduce((max, r) => {
-    const yr = String(r.TimePeriod ?? "");
-    return yr > max ? yr : max;
-  }, "");
+  // Periods are strings ("2024", "2024Q1"), so compare them as text, not with Math.max.
+  const latestYear = data.map(r => String(r.TimePeriod ?? "")).sort().at(-1) ?? "";
 
   const rows = Array.from(byGeo.entries())
     .map(([name, values]) => {
