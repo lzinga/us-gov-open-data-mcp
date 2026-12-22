@@ -178,6 +178,20 @@ for (const d of disbursements.results) {
 }
 ```
 
+### Read a Regulation
+
+```typescript
+import { getRegulationText, searchRegulations } from "us-gov-open-data-mcp/sdk/ecfr";
+
+const { results } = await searchRegulations({ query: "unmanned aircraft altitude", title: 14 });
+console.log(results.map(r => `${r.citation}: ${r.heading}`));
+
+// In force now, and as it was on a past date
+const now = await getRegulationText({ title: 14, section: "107.39" });
+const before = await getRegulationText({ title: 14, section: "107.39", date: "2018-01-02" });
+console.log(now?.text, before?.text);
+```
+
 ### Search Lobbying Filings
 
 ```typescript
