@@ -124,7 +124,7 @@
   "dependencies": {
     "dotenv": "^17.4.2",
     "fast-xml-parser": "^5.12.1",
-    "fastmcp": "^4.30.32",
+    "fastmcp": "^4.30.33",
     "he": "^1.2.0",
     "quickjs-emscripten": "^0.32.0",
     "zod": "^4.6.7"
