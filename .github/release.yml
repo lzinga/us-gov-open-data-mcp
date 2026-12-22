@@ -1,4 +1,4 @@
-# Generated notes on draft releases (gh release create --generate-notes).
+# Generated notes on draft releases (see scripts/release-notes.mjs).
 # Leaves Dependabot's PRs out; hand-made dependency upgrades still appear.
 # Label-based categories can go here once PRs are labeled consistently.
 changelog:

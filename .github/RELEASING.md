@@ -9,8 +9,9 @@ Versions are CalVer `YYYY.M.D` (UTC date). A release takes two workflows.
      [`scripts/changelog.mjs`](../scripts/changelog.mjs), and leaves an empty Unreleased section
    - commits `release: vX` and pushes the commit together with the annotated tag `vX`. The push is atomic and
      never forced, so it fails if `main` moved during the run.
-   - creates a draft GitHub release: the changelog section under "Upgrading", then the merged PRs (Dependabot's
-     are left out by [`release.yml`](release.yml))
+   - creates a draft GitHub release: the changelog section under "Upgrading", then the merged PRs. Dependabot's
+     are left out by [`release.yml`](release.yml), and [`scripts/release-notes.mjs`](../scripts/release-notes.mjs)
+     credits contributors but not the repository's owner.
 2. **Publish**: review the draft and publish it. That runs [`publish.yml`](workflows/publish.yml), which builds and
    tests the tag once without credentials, and validates `server.json`. It then publishes that same tarball to npm
    (trusted publishing, with provenance) and to GitHub Packages as `@lzinga/us-gov-open-data-mcp`, and lists the
