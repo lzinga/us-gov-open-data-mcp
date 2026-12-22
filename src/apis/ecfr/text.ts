@@ -90,6 +90,7 @@ function table(node: Node): string[] {
   const rows = find(kids(node), "TR").filter(r => !notes.includes(r));
   const lines: string[] = [];
   const held: { value: string; left: number }[] = []; // cells carried down by rowspan, by column
+  let columns = 0;
   let headerDone = false;
 
   for (const row of rows) {
@@ -100,7 +101,7 @@ function table(node: Node): string[] {
     };
     for (const cell of kids(row).filter(c => /^T[DH]$/.test(tagOf(c)))) {
       takeHeld();
-      const value = tidy(inline(kids(cell))).replace(/\|/g, "\\|");
+      const value = tidy(inline(kids(cell))).replace(/[\\|]/g, "\\$&");
       const colspan = Math.min(Number(attr(cell, "colspan")) || 1, 50);
       const rowspan = Math.min(Number(attr(cell, "rowspan")) || 1, 500);
       for (let i = 0; i < colspan; i++) {
@@ -110,8 +111,9 @@ function table(node: Node): string[] {
       }
     }
     takeHeld();
-    if (!isHead && !headerDone && lines.length) { lines.push(`|${" --- |".repeat(lines[0].split(/(?<!\\)\|/).length - 2)}`); headerDone = true; }
+    if (!isHead && !headerDone && lines.length) { lines.push(`|${" --- |".repeat(columns)}`); headerDone = true; }
     if (!isHead) headerDone = true;
+    if (!lines.length) columns = cells.length;
     if (cells.some(Boolean)) lines.push(`| ${cells.join(" | ")} |`);
   }
   if (lines.length) out.push(lines.join("\n"));

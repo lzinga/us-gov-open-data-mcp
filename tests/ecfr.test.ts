@@ -66,6 +66,11 @@ describe("ecfrXmlToText", () => {
     ].join("\n"));
   });
 
+  it("escapes backslashes as well as pipes, so a cell can't break its row", () => {
+    expect(ecfrXmlToText("<TABLE><THEAD><TR><TH>A\\|B</TH><TH>C</TH></TR></THEAD><TBODY><TR><TD>x\\</TD><TD>y</TD></TR></TBODY></TABLE>"))
+      .toBe("| A\\\\\\|B | C |\n| --- | --- |\n| x\\\\ | y |");
+  });
+
   it("marks formulas, which are published only as images", () => {
     expect(ecfrXmlToText('<DIV8><P>Calculate T:</P><MATH BORDER="NODRAW"><img src="/graphics/er17oc00.045.gif"></img></MATH></DIV8>'))
       .toBe("Calculate T:\n\n[formula image: https://www.ecfr.gov/graphics/er17oc00.045.gif]");
