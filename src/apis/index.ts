@@ -25,6 +25,7 @@ export * as collegeScorecard from "./college-scorecard/sdk.js";
 export * as congress from "./congress/sdk.js";
 export * as dojNews from "./doj-news/sdk.js";
 export * as dol from "./dol/sdk.js";
+export * as ecfr from "./ecfr/sdk.js";
 export * as eia from "./eia/sdk.js";
 export * as epa from "./epa/sdk.js";
 export * as epaAqs from "./epa-aqs/sdk.js";

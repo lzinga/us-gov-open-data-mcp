@@ -39,6 +39,10 @@ This file lists what upgrading requires.
 
 - Geo module (Census Geocoder and TIGERweb, no API key): `geo_locate` (street address), `geo_point`
   (coordinates), `geo_zip` and `geo_counties`, returning the FIPS codes and coordinates other modules need.
+- eCFR module (Code of Federal Regulations, no API key, #47): `ecfr_search` and `ecfr_section` find and read the
+  regulations in force, or as they were on a past date (back to 2017), by citation such as `14 CFR 107.51`.
+  `ecfr_structure` browses a title or part, `ecfr_versions` lists amendments, and `ecfr_titles` and `ecfr_agencies`
+  look up titles and who writes them. Tables, exponents and subscripts survive the conversion to text.
 - `hometown_report` prompt: from an address or ZIP code to demographics, environment, disasters, housing and
   representation.
 
