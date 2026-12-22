@@ -7,7 +7,7 @@
  * is ever rendered as HTML.
  */
 
-import he from "he";
+import { decode } from "he";
 
 export type HtmlWhitespaceMode = "preserve" | "paragraphs" | "collapse";
 
@@ -41,7 +41,7 @@ export function stripTags(input: string): string {
  * strip again so encoded markup (`&lt;b&gt;`) revealed by decoding is removed.
  */
 export function htmlToText(input: unknown, options: HtmlToTextOptions = {}): string {
-  const text = stripTags(he.decode(stripTags(String(input ?? ""))));
+  const text = stripTags(decode(stripTags(String(input ?? ""))));
 
   switch (options.whitespace ?? "preserve") {
     case "paragraphs":

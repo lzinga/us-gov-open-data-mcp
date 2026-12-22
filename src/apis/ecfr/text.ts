@@ -9,7 +9,7 @@
  */
 
 import { XMLParser } from "fast-xml-parser";
-import he from "he";
+import { decode } from "he";
 
 /** A node in fast-xml-parser's ordered output: `{ TAG: children, ":@": attributes }` or `{ "#text": … }`. */
 type Node = Record<string, unknown>;
@@ -43,7 +43,7 @@ function inline(nodes: Node[]): string {
   let out = "";
   for (const n of nodes) {
     const tag = tagOf(n);
-    if (tag === "#text") { out += he.decode(String(n["#text"])).replace(/\s+/g, " "); continue; }
+    if (tag === "#text") { out += decode(String(n["#text"])).replace(/\s+/g, " "); continue; }
     const inner = inline(kids(n)).trim();
     const type = attr(n, "T");
     if (tag === "SU" || tag === "sup" || (tag === "E" && type === "51")) {

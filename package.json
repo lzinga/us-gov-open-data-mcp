@@ -125,7 +125,7 @@
     "dotenv": "^18.0.10",
     "fast-xml-parser": "^5.12.1",
     "fastmcp": "^4.30.33",
-    "he": "^1.2.0",
+    "he": "^2.0.0",
     "quickjs-emscripten": "^0.32.0",
     "zod": "^4.6.7"
   },
