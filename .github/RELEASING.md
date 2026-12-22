@@ -17,7 +17,7 @@ Versions are CalVer `YYYY.M.D` (UTC date). A release takes two workflows.
    (trusted publishing, with provenance) and to GitHub Packages as `@lzinga/us-gov-open-data-mcp`, and lists the
    version in the [MCP Registry](https://registry.modelcontextprotocol.io) as
    `io.github.lzinga/us-gov-open-data-mcp`. The registry login uses GitHub OIDC, so it needs no secret.
-   Finally it installs the new version from npm on the oldest supported Node and checks `--version`,
+   Once npm serves the new version, it installs it on the oldest supported Node and checks `--version`,
    `--list-modules` and the SDK import.
 
 Write upgrade notes in the Unreleased section of `CHANGELOG.md` as part of each PR that needs them (breaking
@@ -54,6 +54,8 @@ https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.lzinga/us
 
 - **"CHANGELOG.md already has a section for X"**: the changelog has a heading for the version being released,
   usually added by hand. Remove it, or release with a newer version.
+- **`wait-for-npm` times out**: npm processes a new version before serving it, usually for a few minutes, and the
+  job waits up to 15. Once npmjs.com lists the version, use "Re-run failed jobs"; that doesn't publish again.
 - **The npm install check fails after publishing**: the version is on npm but doesn't install or start. Fix it
   and cut a new release; npm doesn't allow republishing a version, and `npm deprecate` can warn users off it.
 
