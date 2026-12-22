@@ -9,7 +9,7 @@
  * Rate limit: 10 requests/second.
  */
 
-import { createClient, type ApiClient } from "../../shared/client.js";
+import { createClient, type ApiClient, type Params } from "../../shared/client.js";
 import { configuredEnv } from "../../shared/env.js";
 import { PACKAGE_VERSION } from "../../shared/version.js";
 
@@ -55,13 +55,33 @@ const dataApi = withContactWarning(createClient({
   cacheTtlMs: 30 * 60 * 1000, // 30 min
 }));
 
+const SEARCH_DOWN = "SEC's search is temporarily unavailable";
+
 const searchApi = withContactWarning(createClient({
   baseUrl: "https://efts.sec.gov/LATEST",
   name: "sec-search",
   defaultHeaders: { "User-Agent": USER_AGENT, Accept: "application/json" },
   rateLimit: { perSecond: 10, burst: 10 },
   cacheTtlMs: 30 * 60 * 1000,
+  // When its own backend is unreachable, SEC's search answers HTTP 200 with { errorType, errorMessage } and no hits.
+  checkError: d => {
+    const type = (d as { errorType?: unknown } | null)?.errorType;
+    return type ? `${SEARCH_DOWN} (${String(type)}). Try again in a moment.` : null;
+  },
 }));
+
+/** Query EDGAR full-text search. SEC's internal errors come in short bursts, so those are retried twice. */
+async function querySearchIndex<T>(params: Params): Promise<T> {
+  for (const delayMs of [500, 2000]) {
+    try {
+      return await searchApi.get<T>("/search-index", params);
+    } catch (e) {
+      if (!(e instanceof Error && e.message.includes(SEARCH_DOWN))) throw e;
+      await new Promise(r => setTimeout(r, delayMs));
+    }
+  }
+  return searchApi.get<T>("/search-index", params);
+}
 
 // ─── Types ───────────────────────────────────────────────────────────
 
@@ -232,7 +252,7 @@ export async function searchEdgar(
     startdt: opts.startDate,
     enddt: opts.endDate,
   };
-  const raw = await searchApi.get<Record<string, unknown>>("/search-index", params);
+  const raw = await querySearchIndex<Record<string, unknown>>(params);
   const hits = raw.hits as Record<string, unknown> | undefined;
   const total = (hits?.total as Record<string, unknown>)?.value as number || 0;
   const rawHits = (hits?.hits as Record<string, unknown>[]) || [];
@@ -570,9 +590,7 @@ export interface EdgarEntity {
  * index as the EDGAR search box). Works without SEC_CONTACT_EMAIL.
  */
 export async function lookupCompanies(text: string, limit = 5): Promise<EdgarEntity[]> {
-  const raw = await searchApi.get<{ hits?: { hits?: { _id?: string; _source?: { entity?: string; tickers?: string } }[] } }>(
-    "/search-index", { keysTyped: text.trim() },
-  );
+  const raw = await querySearchIndex<{ hits?: { hits?: { _id?: string; _source?: { entity?: string; tickers?: string } }[] } }>({ keysTyped: text.trim() });
   return (raw.hits?.hits ?? []).slice(0, limit).map(h => ({
     cik: padCik(String(h._id ?? "")),
     name: String(h._source?.entity ?? "").replace(/\s*\([^)]*\)\s*$/, "").trim(),
@@ -613,9 +631,9 @@ export async function getInsiderFilings(issuerCik: string, opts: {
   forms?: string; startDate?: string; endDate?: string; limit?: number;
 } = {}): Promise<{ total: number; filings: InsiderFiling[] }> {
   const cik = padCik(issuerCik);
-  const raw = await searchApi.get<{ hits?: { total?: { value?: number }; hits?: { _id?: string; _source?: Record<string, unknown> }[] } }>(
-    "/search-index", { forms: opts.forms ?? "4", ciks: cik, startdt: opts.startDate, enddt: opts.endDate },
-  );
+  const raw = await querySearchIndex<{ hits?: { total?: { value?: number }; hits?: { _id?: string; _source?: Record<string, unknown> }[] } }>({
+    forms: opts.forms ?? "4", ciks: cik, startdt: opts.startDate, enddt: opts.endDate,
+  });
   const hits = raw.hits?.hits ?? [];
   const filings = hits
     .map(h => {
