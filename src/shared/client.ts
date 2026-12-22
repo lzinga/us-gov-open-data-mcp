@@ -10,9 +10,12 @@
  *   - Retry with exponential backoff (429, 502, 503, 504)
  *   - Token-bucket rate limiting
  *   - Auth via query param, header, or request body
+ *   - One upstream request for identical requests made at the same time
+ *   - Error messages without credentials or raw HTML pages
  */
 
 import { CacheStore, DiskCache, resolveCacheRoot } from "./disk-cache.js";
+import { htmlToText } from "./html.js";
 import { recordSource } from "./request-context.js";
 
 // ─── Types ───────────────────────────────────────────────────────────
@@ -267,8 +270,9 @@ async function fetchRetry(
   timeoutMs: number,
   limiter: TokenBucket,
   name: string,
-  maxRetries = 2,
-  deadlineMs = DEFAULT_DEADLINE_MS,
+  maxRetries: number,
+  deadlineMs: number,
+  redact: (text: string) => string,
 ): Promise<Response> {
   const started = Date.now();
   const remaining = () => deadlineMs - (Date.now() - started);
@@ -303,6 +307,8 @@ async function fetchRetry(
       lastErr = isTimeoutError(e)
         ? new Error(`${name}: request timed out after ${Math.round(budget / 1000)}s`)
         : e instanceof Error ? e : new Error(String(e));
+      const safe = redact(lastErr.message);
+      if (safe !== lastErr.message) lastErr = new Error(safe);
       if (attempt < maxRetries) {
         const delay = backoffDelay(attempt);
         if (delay >= remaining() - 1000) break;
@@ -333,6 +339,19 @@ function truncateBody(body: string, max = 300): string {
   return body.slice(0, max) + `… (truncated, ${body.length} chars total)`;
 }
 
+/** Pages that firewalls (Akamai, Cloudflare, Imperva, F5) send instead of passing a request on. */
+const FIREWALL_PAGE = /access denied|attention required|request (was |has been )?(blocked|rejected)|request unsuccessful|captcha/i;
+
+/** The text of an HTML error page (title, then body), or null when the body isn't HTML. */
+function htmlPageText(html: string): string | null {
+  const body = html.trimStart().slice(0, 20_000); // the message is at the top; a full page can be megabytes
+  if (!/^<(!doctype html|html)\b/i.test(body)) return null;
+  const title = htmlToText(/<title[^>]*>([^<]*)/i.exec(body)?.[1], { whitespace: "collapse" });
+  const start = body.search(/<body\b/i);
+  const text = start >= 0 ? htmlToText(body.slice(start), { whitespace: "collapse" }) : "";
+  return text.startsWith(title) ? text : `${title} ${text}`.trim();
+}
+
 // ─── Client Factory ──────────────────────────────────────────────────
 
 export function createClient(config: ClientConfig): ApiClient {
@@ -349,6 +368,20 @@ export function createClient(config: ClientConfig): ApiClient {
   const rl = config.rateLimit ?? { perSecond: 5, burst: 10 };
   const limiter = new TokenBucket(rl.burst, rl.perSecond);
   const cache = new DiskCache(cacheStore, name, cacheTtlMs);
+  type Loaded = { data: unknown; fetchedAt: number; cached: boolean };
+  /** Requests under way, by cache key, so identical ones made meanwhile can share the response. */
+  const inFlight = new Map<string, { promise: Promise<Loaded>; shared: boolean }>();
+
+  /** Remove credentials from text that may repeat them, such as an API's error message. */
+  function redact(text: string): string {
+    let out = text;
+    for (const envVar of Object.values(auth?.envParams ?? {})) {
+      const value = process.env[envVar];
+      if (!value || value.length < 6) continue; // too short to be a key, and likely to match ordinary text
+      out = out.replaceAll(encodeURIComponent(value), "[redacted]").replaceAll(value, "[redacted]");
+    }
+    return out;
+  }
 
   /** Resolve all env-backed auth params. Returns empty record if none are set. */
   function resolveAuthParams(): Record<string, string> {
@@ -434,16 +467,47 @@ export function createClient(config: ClientConfig): ApiClient {
     const cacheKey = `${cacheIdentity}|${cacheResponseType}`;
     // The identity starts with the URL without credentials; that's what sources report.
     const source = { url: cacheIdentity.slice(0, cacheIdentity.indexOf("|")), method: (init?.method === "POST" ? "POST" : "GET") as "GET" | "POST" };
-    const cached = await cache.get(cacheKey);
-    if (cached !== undefined) {
-      recordSource({ ...source, fetchedAt: cached.fetchedAt, cached: true });
-      return cached.data as T;
+    // Registered before the cache lookup, so nothing can slip in between a miss and the request it leads to.
+    let entry = inFlight.get(cacheKey);
+    if (entry) {
+      entry.shared = true;
+    } else {
+      const started = { promise: load(), shared: false };
+      entry = started;
+      inFlight.set(cacheKey, started);
+      const done = () => { if (inFlight.get(cacheKey) === started) inFlight.delete(cacheKey); };
+      started.promise.then(done, done);
     }
+    const { data, fetchedAt, cached } = await entry.promise;
+    recordSource({ ...source, fetchedAt, cached });
+    // Callers may sort or extend what they get, so none of them shares an object with another.
+    return (entry.shared ? structuredClone(data) : data) as T;
 
-    const res = await fetchRetry(url, init, timeoutMs, limiter, name, configMaxRetries, deadlineMs);
+    async function load(): Promise<Loaded> {
+      const hit = await cache.get(cacheKey);
+      if (hit !== undefined) return { data: hit.data, fetchedAt: hit.fetchedAt, cached: true };
+      const fresh = await fetchFresh(url, init, responseType);
+      const now = Date.now();
+      cache.set(cacheKey, fresh, now);
+      return { data: fresh, fetchedAt: now, cached: false };
+    }
+  }
+
+  /** Send the request and read its body, or throw an error that says what went wrong. */
+  async function fetchFresh(url: string, init: RequestInit | undefined, responseType: "json" | "text"): Promise<unknown> {
+    const res = await fetchRetry(url, init, timeoutMs, limiter, name, configMaxRetries, deadlineMs, redact);
 
     if (!res.ok) {
-      const body = String(await readBody(res, "text", name).catch(() => ""));
+      const body = redact(String(await readBody(res, "text", name).catch(() => "")));
+      const page = htmlPageText(body);
+      const pageError = page && `${name}: HTTP ${res.status} — ${new URL(baseUrl).host} answered with a web page, not an API error: "${truncateBody(page)}"`;
+
+      if (pageError && res.status === 403 && FIREWALL_PAGE.test(page)) {
+        throw new Error(
+          `${pageError}. The provider's firewall is probably blocking this network (common for cloud and CI machines); ` +
+          "that's not a problem with the API key or the request.",
+        );
+      }
 
       // Friendly error for auth failures when no credentials are configured
       if ((res.status === 401 || res.status === 403) && auth && !hasAuth()) {
@@ -454,16 +518,10 @@ export function createClient(config: ClientConfig): ApiClient {
         );
       }
 
-      throw new Error(`${name}: HTTP ${res.status} — ${truncateBody(body || res.statusText)}`);
+      throw new Error(pageError || `${name}: HTTP ${res.status} — ${truncateBody(body || res.statusText)}`);
     }
 
-    if (responseType === "text") {
-      const text = (await readBody(res, "text", name)) as string;
-      const fetchedAt = Date.now();
-      cache.set(cacheKey, text, fetchedAt);
-      recordSource({ ...source, fetchedAt, cached: false });
-      return text as T;
-    }
+    if (responseType === "text") return readBody(res, "text", name);
 
     let data: unknown;
     if (emptyBodyAsNull) {
@@ -486,13 +544,9 @@ export function createClient(config: ClientConfig): ApiClient {
     // Check for API-level errors in body
     if (checkError) {
       const err = checkError(data);
-      if (err) throw new Error(`${name}: ${err}`);
+      if (err) throw new Error(`${name}: ${redact(err)}`);
     }
-
-    const fetchedAt = Date.now();
-    cache.set(cacheKey, data, fetchedAt);
-    recordSource({ ...source, fetchedAt, cached: false });
-    return data as T;
+    return data;
   }
 
   return {
@@ -538,6 +592,9 @@ export function createClient(config: ClientConfig): ApiClient {
       });
     },
 
-    clearCache() { cache.clear(); },
+    clearCache() {
+      cache.clear();
+      inFlight.clear(); // later calls mustn't join a request from before the clear
+    },
   };
 }
