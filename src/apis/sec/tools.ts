@@ -224,15 +224,17 @@ export const tools: Tool<any, any>[] = [
         throw e;
       }
       if (!data) return emptyResponse(`No data for concept "${concept}" (CIK ${cik}).`);
+      const marked = [...data.annual, ...data.quarterly].filter(d => d.note).length;
       return recordResponse(
-        `${data.entityName} — ${data.tag} (${data.label}): ${data.annual.length} annual + ${data.quarterly.length} quarterly observations [${data.unit}]`,
+        `${data.entityName} — ${data.tag} (${data.label}): ${data.annual.length} annual + ${data.quarterly.length} quarterly observations [${data.unit}]` +
+          (marked ? `; ${marked} marked where filings differ only by scale or sign (see note)` : ""),
         {
           entityName: data.entityName,
           concept: data.tag,
           label: data.label,
           unit: data.unit,
-          annual: data.annual.map(d => ({ period: d.end, value: d.val, fy: d.fy, filed: d.filed })),
-          quarterly: data.quarterly.map(d => ({ period: d.end, value: d.val, fy: d.fy, fp: d.fp, filed: d.filed })),
+          annual: data.annual.map(d => ({ period: d.end, value: d.val, fy: d.fy, form: d.form, filed: d.filed, ...(d.note ? { note: d.note } : {}) })),
+          quarterly: data.quarterly.map(d => ({ period: d.end, value: d.val, fy: d.fy, fp: d.fp, form: d.form, filed: d.filed, ...(d.note ? { note: d.note } : {}) })),
         },
       );
     },
@@ -251,9 +253,9 @@ export const tools: Tool<any, any>[] = [
       "SOURCES: SEC fills a frame with each company's most recently filed value, so many rows come from proxy " +
       "statements (DEF 14A), which can be rounded or 1,000x off. By default each returned row is checked against the " +
       "company's own 10-K/10-Q: form is the filing the value comes from, check is filed / confirmed / corrected / " +
-      "disputed / unverified, and a corrected row keeps the frame's value as frameValue. 'disputed' means two of the " +
-      "company's own reports are exactly 1,000x apart and SEC's data doesn't say which is right: the value is shown as " +
-      "filed and the note gives the other one. A company whose frame value is far too small can still be missing from " +
+      "disputed / unverified, and a corrected row keeps the frame's value as frameValue. 'disputed' means another of the " +
+      "company's own reports gives the opposite sign or is exactly 1,000x off, and SEC's data doesn't say which is right: " +
+      "the value is shown as filed and the note gives the other one. A company whose frame value is far too small can still be missing from " +
       "a 'desc' ranking.",
     annotations: { title: "SEC: Concept Across Companies", readOnlyHint: true },
     parameters: z.object({
@@ -287,7 +289,7 @@ export const tools: Tool<any, any>[] = [
       return tableResponse(
         `${frame.label} (${frame.tag}) ${frame.period} [${frame.unit}]: ${frame.count} companies reported, showing ${order === "asc" ? "lowest" : "highest"} ${top.length}` +
           (corrected ? `; ${corrected} frame value(s) replaced by the company's 10-K/10-Q value` : "") +
-          (disputed ? `; ${disputed} where the company's own reports are 1,000x apart` : "") +
+          (disputed ? `; ${disputed} where the company's own reports conflict` : "") +
           (unverified ? `; ${unverified} couldn't be checked` : "") + (corrected || disputed || unverified ? " (see check and note)" : ""),
         {
           rows: top.map(d => {

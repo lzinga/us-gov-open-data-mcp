@@ -103,24 +103,27 @@ Every tool goes through `serveTool()`. It records the upstream requests the tool
 
 The instructions string is the most important part of the system. It's the only context the LLM is guaranteed to see, and it determines whether the model calls the right tools for a question.
 
+Order matters, because some clients keep only the first 4,096 characters. The overview, the rules and the code mode guide fit in that; the longer parts follow.
+
 ### What's in it
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│  Per-module blocks (42×)                      ~8K tokens │
-│  ├─ == FRED (FEDERAL RESERVE ECONOMIC DATA) ==          │
-│  ├─ 800K+ economic time series: GDP, CPI...            │
-│  ├─ Workflow: fred_search → fred_series_data            │
-│  ├─ Popular: GDP, UNRATE, CPIAUCSL, ...                 │
-│  └─ Requires FRED_API_KEY.                              │
+│  Overview: every source, by category        ~200 tokens │
+│  Analysis rules (8 standards)               ~250 tokens │
+│  Code Mode guide                            ~450 tokens │
 │                                                         │
 │  Cross-reference routing table (36 lines)    ~7K tokens │
 │  ├─ DEBT/DEFICIT → FRED(...) + Treasury(...) + ...      │
 │  ├─ DRUG INVESTIGATION → FDA(...) + NIH(...) + ...      │
 │  └─ HOUSING → HUD(...) + FRED(...) + Census(...) + ...  │
 │                                                         │
-│  Code Mode guide                            ~450 tokens │
-│  Analysis rules (8 standards)               ~250 tokens │
+│  Per-module blocks (one per source)          ~8K tokens │
+│  ├─ == FRED (FEDERAL RESERVE ECONOMIC DATA) ==          │
+│  ├─ 800K+ economic time series: GDP, CPI...            │
+│  ├─ Workflow: fred_search → fred_series_data            │
+│  ├─ Popular: GDP, UNRATE, CPIAUCSL, ...                 │
+│  └─ Requires FRED_API_KEY.                              │
 └─────────────────────────────────────────────────────────┘
                                         Total: ~16K tokens
 ```

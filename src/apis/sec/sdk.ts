@@ -9,7 +9,7 @@
  * Rate limit: 10 requests/second.
  */
 
-import { createClient, type ApiClient } from "../../shared/client.js";
+import { createClient, type ApiClient, type Params } from "../../shared/client.js";
 import { configuredEnv } from "../../shared/env.js";
 import { PACKAGE_VERSION } from "../../shared/version.js";
 
@@ -55,13 +55,33 @@ const dataApi = withContactWarning(createClient({
   cacheTtlMs: 30 * 60 * 1000, // 30 min
 }));
 
+const SEARCH_DOWN = "SEC's search is temporarily unavailable";
+
 const searchApi = withContactWarning(createClient({
   baseUrl: "https://efts.sec.gov/LATEST",
   name: "sec-search",
   defaultHeaders: { "User-Agent": USER_AGENT, Accept: "application/json" },
   rateLimit: { perSecond: 10, burst: 10 },
   cacheTtlMs: 30 * 60 * 1000,
+  // When its own backend is unreachable, SEC's search answers HTTP 200 with { errorType, errorMessage } and no hits.
+  checkError: d => {
+    const type = (d as { errorType?: unknown } | null)?.errorType;
+    return type ? `${SEARCH_DOWN} (${String(type)}). Try again in a moment.` : null;
+  },
 }));
+
+/** Query EDGAR full-text search. SEC's internal errors come in short bursts, so those are retried twice. */
+async function querySearchIndex<T>(params: Params): Promise<T> {
+  for (const delayMs of [500, 2000]) {
+    try {
+      return await searchApi.get<T>("/search-index", params);
+    } catch (e) {
+      if (!(e instanceof Error && e.message.includes(SEARCH_DOWN))) throw e;
+      await new Promise(r => setTimeout(r, delayMs));
+    }
+  }
+  return searchApi.get<T>("/search-index", params);
+}
 
 // ─── Types ───────────────────────────────────────────────────────────
 
@@ -127,6 +147,11 @@ export interface SecXbrlObservation {
   frame?: string;
 }
 
+/** An observation of one company's concept, with a note when another filing contradicts its scale or sign. */
+export interface SecConceptObservation extends SecXbrlObservation {
+  note?: string;
+}
+
 /** Sec Search Result. */
 export interface SecSearchResult {
   total: number;
@@ -147,8 +172,8 @@ export interface SecCompanyConcept {
   label: string;
   description: string;
   unit: string;
-  annual: SecXbrlObservation[];
-  quarterly: SecXbrlObservation[];
+  annual: SecConceptObservation[];
+  quarterly: SecConceptObservation[];
 }
 
 /** One company's value for a concept in a reporting frame (frames API). */
@@ -227,7 +252,7 @@ export async function searchEdgar(
     startdt: opts.startDate,
     enddt: opts.endDate,
   };
-  const raw = await searchApi.get<Record<string, unknown>>("/search-index", params);
+  const raw = await querySearchIndex<Record<string, unknown>>(params);
   const hits = raw.hits as Record<string, unknown> | undefined;
   const total = (hits?.total as Record<string, unknown>)?.value as number || 0;
   const rawHits = (hits?.hits as Record<string, unknown>[]) || [];
@@ -363,8 +388,8 @@ export async function getCompanyConcept(
     label: raw.label ?? tag,
     description: raw.description ?? "",
     unit,
-    annual: obs.filter(d => isAnnual(d.form)).slice(-20),
-    quarterly: obs.filter(d => isQuarterly(d.form)).slice(-12),
+    annual: noteTaggingErrors(obs.filter(d => isAnnual(d.form)).slice(-20), obs),
+    quarterly: noteTaggingErrors(obs.filter(d => isQuarterly(d.form)).slice(-12), obs),
   };
 }
 
@@ -378,6 +403,11 @@ export async function getCompanyConcept(
  *   - "CY2023Q1I"   instantaneous / point-in-time (balance-sheet concepts like Assets)
  *
  * Units: "USD" (default), "shares", "USD-per-shares" (e.g. EarningsPerShareBasic).
+ *
+ * Each row is the company's most recently filed value for the period, from
+ * whatever filing that was, and the row doesn't say which form. It can differ
+ * from the company's 10-K in sign or by 1,000x: pass rows to `checkFrameRows`
+ * before relying on a single value.
  */
 export async function getFrame(opts: {
   tag: string;
@@ -411,12 +441,15 @@ export async function getFrame(opts: {
  */
 const PERIODIC_FORM = /^(10-K|10-Q|10-KT|10-QT|20-F|40-F|6-K|8-K)(\/A)?$/;
 
+/** Annual reports: the audited, primary source for a full year. */
+const ANNUAL_FORM = /^(10-K|10-KT|20-F|40-F)(\/A)?$/;
+
 /** How a frame row's value was checked against the company's own reports. */
 export type FrameCheck =
   | "filed"       // from a 10-K/10-Q-type report, used as filed
   | "confirmed"   // from another filing (e.g. a proxy), equal to the company's 10-K/10-Q value
   | "corrected"   // replaced by the company's 10-K/10-Q value
-  | "disputed"    // kept, but another 10-K/10-Q reports it exactly 1,000x (or 1,000,000x) different
+  | "disputed"    // kept, but another 10-K/10-Q reports it with the opposite sign or exactly 1,000x (or 1,000,000x) different
   | "unverified"; // nothing to check it against, or the check failed
 
 /** A frame row, checked against the company's own periodic reports. */
@@ -453,8 +486,11 @@ const fmt = (n: number) => n.toLocaleString("en-US");
  * report's value is kept: a different value can be a genuine restatement, and
  * when two 10-K/10-Q reports are exactly 1,000x apart either one can be the
  * wrong one (scale errors happen in original reports too), so the row is
- * marked "disputed" with both values in the note. One companyconcept request
- * per row (companyfacts when that comes back empty).
+ * marked "disputed" with both values in the note. The same goes for a value
+ * whose sign is the opposite of another annual report's (or, for a period no
+ * annual report covers, of another 10-Q's): companies do drop the minus sign
+ * of a loss, and later 10-Qs repeat it. One companyconcept request per row
+ * (companyfacts when that comes back empty).
  */
 export async function checkFrameRows(
   rows: SecFrameDatum[],
@@ -473,21 +509,29 @@ export async function checkFrameRows(
     const form = (facts.find(f => f.accn === row.accn && samePeriod(f)) ?? facts.find(f => f.accn === row.accn))?.form;
     if (!form) return { ...row, form: "?", check: "unverified", note: "The frame's filing isn't among the company's reported facts, so the value couldn't be checked." };
     const periodic = PERIODIC_FORM.test(form);
-    // The company's latest other periodic-report value for the same period.
-    const own = facts.filter(f => f.accn !== row.accn && PERIODIC_FORM.test(f.form) && samePeriod(f))
-      .sort((a, b) => a.filed.localeCompare(b.filed)).at(-1);
+    // What the company's other periodic reports say for the same period, oldest first.
+    const others = facts.filter(f => f.accn !== row.accn && PERIODIC_FORM.test(f.form) && samePeriod(f))
+      .sort((a, b) => a.filed.localeCompare(b.filed));
+    const own = others.at(-1);
     if (!own) {
       // An original report with nothing else to compare is normal (e.g. the latest year); amendments and proxies aren't.
       if (periodic && !form.endsWith("/A")) return { ...row, form, check: "filed" };
       return { ...row, form, check: "unverified", note: `Only reported in a ${form}: the company's 10-K/10-Q don't report ${opts.tag} ` +
         "for this period (some use another tag, e.g. ProfitLoss), so there's nothing to check it against." };
     }
-    if (own.val === row.val) {
-      return periodic ? { ...row, form, check: "filed" } : { ...row, form: own.form, frameForm: form, check: "confirmed" };
-    }
     const scaled = isScaleError(own.val, row.val);
-    // A periodic report can restate a figure, so a different value stands.
-    if (periodic && !scaled) return { ...row, form, check: "filed" };
+    if (periodic && !(scaled && form === "10-K/A")) {
+      const annual = others.filter(f => ANNUAL_FORM.test(f.form));
+      const opposite = (annual.length ? annual : others).filter(f => f.val * row.val < 0).at(-1);
+      if (opposite) {
+        return { ...row, form, check: "disputed", note: `The ${opposite.form} filed ${opposite.filed} (${opposite.accn}) reports ${fmt(opposite.val)} for this period, ` +
+          `the opposite sign from this ${form}'s value. ${opposite.val === -row.val ? "One of them has the sign wrong" : "One of them has the sign wrong, or the company restated the figure"}; ` +
+          "SEC's data doesn't say which, so the value is shown as filed." };
+      }
+      // A periodic report can restate a figure, so any other different value stands.
+      if (!scaled) return { ...row, form, check: "filed" };
+    }
+    if (own.val === row.val) return { ...row, form: own.form, frameForm: form, check: "confirmed" };
     // Two periodic reports exactly 1,000x apart: replaying published 1,000x conflicts showed the frame's value
     // was the wrong one only about half the time, except for 10-K/As (Part III amendments with the proxy's
     // pay-versus-performance table), which were the wrong one every time.
@@ -507,6 +551,23 @@ export async function checkFrameRows(
         `the ${own.form} filed ${own.filed} (${own.accn}) reports ${fmt(own.val)}.`,
     };
   }));
+}
+
+/**
+ * Notes on observations that another of the company's periodic reports gives
+ * for the same period with only the scale (exactly 1,000x or 1,000,000x) or
+ * only the sign changed. Those are tagging mistakes and their corrections
+ * (e.g. an amendment that just refiles the XBRL), not restatements.
+ */
+function noteTaggingErrors(shown: SecXbrlObservation[], all: SecXbrlObservation[]): SecConceptObservation[] {
+  return shown.map(o => {
+    const other = all.filter(f => f.accn !== o.accn && f.end === o.end && f.start === o.start && PERIODIC_FORM.test(f.form) &&
+      (isScaleError(f.val, o.val) || (o.val !== 0 && f.val === -o.val)))
+      .sort((a, b) => a.filed.localeCompare(b.filed)).at(-1);
+    if (!other) return o;
+    return { ...o, note: `The ${other.form} filed ${other.filed} reports ${fmt(other.val)} for this period: ` +
+      `a ${isScaleError(other.val, o.val) ? "scale" : "sign"} error in one of the filings, not a restatement.` };
+  });
 }
 
 /** Clear cached responses from both clients. */
@@ -529,9 +590,7 @@ export interface EdgarEntity {
  * index as the EDGAR search box). Works without SEC_CONTACT_EMAIL.
  */
 export async function lookupCompanies(text: string, limit = 5): Promise<EdgarEntity[]> {
-  const raw = await searchApi.get<{ hits?: { hits?: { _id?: string; _source?: { entity?: string; tickers?: string } }[] } }>(
-    "/search-index", { keysTyped: text.trim() },
-  );
+  const raw = await querySearchIndex<{ hits?: { hits?: { _id?: string; _source?: { entity?: string; tickers?: string } }[] } }>({ keysTyped: text.trim() });
   return (raw.hits?.hits ?? []).slice(0, limit).map(h => ({
     cik: padCik(String(h._id ?? "")),
     name: String(h._source?.entity ?? "").replace(/\s*\([^)]*\)\s*$/, "").trim(),
@@ -572,9 +631,9 @@ export async function getInsiderFilings(issuerCik: string, opts: {
   forms?: string; startDate?: string; endDate?: string; limit?: number;
 } = {}): Promise<{ total: number; filings: InsiderFiling[] }> {
   const cik = padCik(issuerCik);
-  const raw = await searchApi.get<{ hits?: { total?: { value?: number }; hits?: { _id?: string; _source?: Record<string, unknown> }[] } }>(
-    "/search-index", { forms: opts.forms ?? "4", ciks: cik, startdt: opts.startDate, enddt: opts.endDate },
-  );
+  const raw = await querySearchIndex<{ hits?: { total?: { value?: number }; hits?: { _id?: string; _source?: Record<string, unknown> }[] } }>({
+    forms: opts.forms ?? "4", ciks: cik, startdt: opts.startDate, enddt: opts.endDate,
+  });
   const hits = raw.hits?.hits ?? [];
   const filings = hits
     .map(h => {

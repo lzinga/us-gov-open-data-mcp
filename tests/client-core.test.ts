@@ -6,6 +6,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createClient, qp, type ClientConfig } from "../src/shared/client.js";
+import { trackSources } from "../src/shared/request-context.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -199,5 +200,92 @@ describe("caching", () => {
     await api.get("/a");
     await api.get("/a");
     expect(calls).toHaveLength(2);
+  });
+});
+
+describe("identical requests at the same time", () => {
+  it("share one upstream request, and each caller gets its own copy", async () => {
+    const calls = stubFetch({ body: { rows: [1, 2] } });
+    const api = client();
+    const [a, b, c] = await Promise.all([api.get<{ rows: number[] }>("/a", { x: 1 }), api.get<{ rows: number[] }>("/a", { x: 1 }), api.get<{ rows: number[] }>("/a", { x: 2 })]);
+    expect(calls).toHaveLength(2);
+    a.rows.push(3); // a caller sorting or extending its result mustn't change another's
+    expect(b).toEqual({ rows: [1, 2] });
+    expect(c).toEqual({ rows: [1, 2] });
+  });
+
+  it("each tool call still reports the source it used", async () => {
+    stubFetch({ body: { v: 1 } });
+    const api = client();
+    const [a, b] = await Promise.all([trackSources(() => api.get("/a")), trackSources(() => api.get("/a"))]);
+    expect(a.sources).toMatchObject([{ url: "https://api.test/v1/a" }]);
+    expect(b.sources).toMatchObject([{ url: "https://api.test/v1/a" }]);
+  });
+
+  it("all see a failure, and the next call tries again", async () => {
+    const calls = stubFetch({ status: 404, body: "no" }, { body: { v: 1 } });
+    const api = client({ cacheTtlMs: 0 });
+    const both = await Promise.allSettled([api.get("/a"), api.get("/a")]);
+    expect(both.map(r => r.status)).toEqual(["rejected", "rejected"]);
+    expect(calls).toHaveLength(1);
+    await expect(api.get("/a")).resolves.toEqual({ v: 1 });
+  });
+
+  it("doesn't share POSTs with different bodies, or text with JSON", async () => {
+    const calls = stubFetch({ body: { v: 1 } });
+    const api = client();
+    await Promise.all([api.post("/q", { a: 1 }), api.post("/q", { a: 2 }), api.get("/t"), api.getText("/t")]);
+    expect(calls).toHaveLength(4);
+  });
+});
+
+describe("credentials in error messages", () => {
+  const auth = { type: "query" as const, envParams: { api_key: "CORE_TEST_KEY" } };
+
+  it("removes the key when the API's error repeats it, plain or URL-encoded", async () => {
+    vi.stubEnv("CORE_TEST_KEY", "s3cret/+key");
+    stubFetch({ status: 400, body: "bad request: /obs?api_key=s3cret%2F%2Bkey (key s3cret/+key)" });
+    await expect(client({ auth, name: "leak" }).get("/obs")).rejects.toThrow("leak: HTTP 400 — bad request: /obs?api_key=[redacted] (key [redacted])");
+  });
+
+  it("removes it from network errors and from errors in a 200 response", async () => {
+    vi.stubEnv("CORE_TEST_KEY", "s3cret/+key");
+    stubFetch(new TypeError("Failed to parse URL from https://api.test/v1/x?api_key=s3cret%2F%2Bkey"));
+    await expect(client({ auth, maxRetries: 0 }).get("/x")).rejects.toThrow(/api_key=\[redacted\]$/);
+    stubFetch({ body: { error: "key s3cret/+key is over its limit" } });
+    await expect(client({ auth, checkError: d => (d as { error?: string }).error ?? null }).get("/x")).rejects.toThrow(/key \[redacted\] is over its limit/);
+  });
+
+  it("removes a header token without its prefix", async () => {
+    vi.stubEnv("CORE_TEST_KEY", "tok-12345678");
+    stubFetch({ status: 403, body: "token tok-12345678 expired" });
+    await expect(client({ auth: { type: "header", envParams: { Authorization: "CORE_TEST_KEY" }, prefix: "Bearer " } }).get("/x")).rejects.toThrow(/token \[redacted\] expired/);
+  });
+});
+
+describe("HTML error pages", () => {
+  // What EIA's firewall sends to blocked networks (GitHub's runners among them).
+  const DENIED = `<HTML><HEAD>\n<TITLE>Access Denied</TITLE>\n</HEAD><BODY>\n<H1>Access Denied</H1>\n \nYou don't have permission to access "http&#58;&#47;&#47;api&#46;eia&#46;gov&#47;v2" on this server.<P>\nReference&#32;&#35;18&#46;2d1c&#46;1\n</BODY>\n</HTML>`;
+
+  it("explains a firewall block instead of dumping the page", async () => {
+    vi.stubEnv("CORE_TEST_KEY", "k-123456789");
+    stubFetch({ status: 403, body: DENIED, headers: { "Content-Type": "text/html" } });
+    const err: Error = await client({ name: "eia", auth: { type: "query", envParams: { api_key: "CORE_TEST_KEY" } } }).get("/x").then(() => { throw new Error("resolved"); }, e => e);
+    expect(err.message).toMatch(/^eia: HTTP 403 — api\.test answered with a web page, not an API error: "Access Denied/);
+    expect(err.message).toContain("The provider's firewall is probably blocking this network");
+    expect(err.message).toContain("not a problem with the API key");
+    expect(err.message).not.toMatch(/<|&#/);
+  });
+
+  it("explains it when no key is configured, too: a key wouldn't help", async () => {
+    vi.stubEnv("CORE_TEST_KEY", "");
+    stubFetch({ status: 403, body: DENIED });
+    await expect(client({ auth: { type: "query", envParams: { api_key: "CORE_TEST_KEY" } } }).get("/x")).rejects.toThrow(/firewall/);
+  });
+
+  it("shows the text of other HTML errors", async () => {
+    stubFetch({ status: 404, body: "<!DOCTYPE html><html><head><title>Not Found</title><style>p{color:red}</style></head><body><p>No such page.</p></body></html>" });
+    const err: Error = await client({ name: "web" }).get("/x").then(() => { throw new Error("resolved"); }, e => e);
+    expect(err.message).toBe('web: HTTP 404 — api.test answered with a web page, not an API error: "Not Found No such page."');
   });
 });

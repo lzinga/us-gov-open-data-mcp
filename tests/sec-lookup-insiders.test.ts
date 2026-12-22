@@ -48,6 +48,28 @@ describe("company lookup", () => {
     await expect(resolveCik("Nonexistent Holdings")).rejects.toThrow(/No SEC registrant found for "Nonexistent Holdings"/);
   });
 
+  // SEC's search answers HTTP 200 with this body when its own backend is unreachable.
+  const OUTAGE = { errorType: "ConnectionError", errorMessage: "getaddrinfo EBUSY vpc-efts.example", trace: [] };
+
+  it("retries twice when SEC's search reports an internal error", async () => {
+    let n = 0;
+    stubEdgar(() => (n++ < 2 ? OUTAGE : ENTITIES));
+    const { resolveCik } = await import("../src/apis/sec/sdk.js");
+    expect(await resolveCik("BRK-B")).toBe("0001067983");
+  });
+
+  it("reports a lasting outage as an outage, not as an unknown company or no filings, and doesn't cache it", async () => {
+    let down = true;
+    stubEdgar(() => (down ? OUTAGE : ENTITIES));
+    const { getInsiderFilings, resolveCik } = await import("../src/apis/sec/sdk.js");
+    await Promise.all([
+      expect(resolveCik("BRK-B")).rejects.toThrow("sec-search: SEC's search is temporarily unavailable (ConnectionError). Try again in a moment."),
+      expect(getInsiderFilings("320193")).rejects.toThrow(/temporarily unavailable/),
+    ]);
+    down = false;
+    expect(await resolveCik("BRK-B")).toBe("0001067983");
+  });
+
   it("sec_company_search accepts a ticker and needs a company or CIK", async () => {
     const urls = stubEdgar(url => (url.hostname === "efts.sec.gov" ? ENTITIES : { cik: "1067983", name: "BERKSHIRE HATHAWAY INC", tickers: ["BRK-B"], filings: { recent: {} } }));
     const { tools } = await import("../src/apis/sec/tools.js");

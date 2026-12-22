@@ -2,7 +2,7 @@
  * Curated instructional content — code-mode guide and analysis rules.
  *
  * These sections encode editorial standards that cannot be auto-generated
- * from module metadata. Appended to instructions by buildInstructions().
+ * from module metadata. Placed near the start of the instructions by buildInstructions().
  */
 
 /** When to use/not use the code_mode WASM sandbox. */
