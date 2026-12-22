@@ -15,8 +15,11 @@ This file lists what upgrading requires.
   company's most recently filed value, which is often a proxy statement's pay-versus-performance table, sometimes
   1,000x off. Values from proxies and 10-K/As are replaced by the company's 10-K/10-Q value before ranking. New
   columns: `form` (where the value comes from), `check` (`filed`, `confirmed`, `corrected`, `disputed` or
-  `unverified`), `frameValue`, `frameForm` and `note`. `disputed` means two of the company's own reports are exactly
-  1,000x apart; the value is kept as filed. One extra request per row; `check_sources: false` turns it off.
+  `unverified`), `frameValue`, `frameForm` and `note`. `disputed` means another of the company's own reports is exactly
+  1,000x off or has the opposite sign (#55, e.g. a 10-Q that left out the minus sign of a loss); the value is kept as
+  filed. One extra request per row; `check_sources: false` turns it off.
+- `sec_company_concept` lists each value's form, and notes values that another filing reports with only the scale or
+  sign changed, so an XBRL correction isn't mistaken for a restatement (#57).
 - `sec_company_concept` reads the company-facts file when SEC's company-concept endpoint returns no values (e.g.
   HDFC Bank), instead of failing.
 - **NREL requests go to `developer.nlr.gov`**, because the old NREL API domain was retired. Existing `NREL_API_KEY`
@@ -26,6 +29,14 @@ This file lists what upgrading requires.
 - FDA searches with date ranges (`[20240101+TO+20241231]`) work; the `+` outside quoted phrases is sent as a space.
 - `fred_release_calendar` explains an empty schedule for one release (FRED may not have the next year's dates yet)
   and suggests `start_date`.
+- **The server instructions start with what matters most.** Some clients keep only the first 4,096 characters, which
+  used to be details about BEA and BLS. They now open with the list of sources, the analysis rules and the code-mode
+  guide; the routing table and per-source details follow.
+- SEC searches retry when SEC's search has an internal error, and report it as an outage if it lasts. It answers those
+  with HTTP 200, so a company or its filings used to come back as not found, and stay that way for 30 minutes.
+- Identical requests made at the same time share one API call.
+- When a provider's firewall answers with an "Access Denied" web page (EIA does this to some cloud and CI networks,
+  #59), the error says so instead of showing HTML. API keys that an API repeats in an error message are removed.
 - Over `--transport httpStream`, a tool call that runs longer than 20 seconds gets a debug-level
   `notifications/message` keepalive every 20 seconds, so proxies with idle timeouts (e.g. AWS ALB, 60s) don't drop it.
 - Built on fastmcp 4. Calls naming an unknown tool, prompt or resource get the standard JSON-RPC "invalid params"
@@ -47,7 +58,7 @@ This file lists what upgrading requires.
 Thanks to [@richardadonnell](https://github.com/richardadonnell) (EPA filters, #38; NREL host, #39),
 [@chenyangsu](https://github.com/chenyangsu) (FDA date ranges, #44) and
 [@ImmortalWhiteIsBack](https://github.com/ImmortalWhiteIsBack) (SDK documentation fixes, #48 and #49), and to
-[@viftode4](https://github.com/viftode4) for reporting the SEC frames scale errors with data (#51).
+[@viftode4](https://github.com/viftode4) for reporting the SEC scale and sign errors with data (#51, #55, #57).
 
 ## 2026.10.8 (2026-10-08)
 
