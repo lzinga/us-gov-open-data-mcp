@@ -111,7 +111,7 @@ describe("sec_concept_across_companies source checks", () => {
     expect(byName("Small Bank Co").note).toMatch(/^The 10-K\/A filed 2024-01-15 \(0000003001-24-000002\) reports -183 for this period, exactly 1,000x different from this 10-K's value\./);
     expect(byName("Quarterly Co")).toMatchObject({ value: 2_528, form: "10-Q", check: "disputed" });
     expect(byName("Quarterly Co").note).toMatch(/reports 2,528,000 for this period, exactly 1,000x different/);
-    expect(out.summary).toMatch(/2 where the company's own reports are 1,000x apart \(see check and note\)/);
+    expect(out.summary).toMatch(/2 where the company's own reports conflict \(see check and note\)/);
     expect(out.meta).toMatchObject({ corrected: 0, disputed: 2 });
   });
 
@@ -196,7 +196,110 @@ describe("sec_concept_across_companies source checks", () => {
   });
 });
 
+describe("sec_concept_across_companies sign checks (#55)", () => {
+  const y24 = ["2024-01-01", "2024-12-31"] as const;
+  const y23 = ["2023-01-01", "2023-12-31"] as const;
+
+  it("flags a 10-Q that reports the opposite sign from the company's 10-K", async () => {
+    stubSec({
+      // Spirit lost $2.14B in 2024; a later 10-Q left out the minus sign.
+      1364885: { name: "Spirit AeroSystems Holdings, Inc.", frame: { accn: "0001364885-25-000011", val: 2_139_800_000, start: y24[0], end: y24[1] },
+        facts: [fy("10-K", "0001628280-25-009088", "2025-02-28", -2_139_800_000, ...y24), fy("10-Q", "0001364885-25-000011", "2025-10-31", 2_139_800_000, ...y24)] },
+    });
+    const { out, rows } = await frames({ limit: 1 });
+    expect(rows[0]).toMatchObject({ value: 2_139_800_000, form: "10-Q", check: "disputed" });
+    expect(rows[0].frameValue ?? null).toBeNull();
+    expect(rows[0].note).toMatch(/^The 10-K filed 2025-02-28 \(0001628280-25-009088\) reports -2,139,800,000 for this period, the opposite sign from this 10-Q's value\./);
+    expect(out.summary).toMatch(/1 where the company's own reports conflict \(see check and note\)/);
+    expect(out.meta).toMatchObject({ corrected: 0, disputed: 1 });
+  });
+
+  it("flags it when the company's later 10-Qs repeat the wrong sign", async () => {
+    stubSec({
+      1389002: { name: "Marin Software Incorporated", frame: { accn: "0000950170-24-125387", val: 21_917_000, start: y23[0], end: y23[1] },
+        facts: [fy("10-K", "0000950170-24-019131", "2024-02-23", -21_917_000, ...y23), fy("10-K/A", "0000950170-24-027322", "2024-03-06", -21_917_000, ...y23),
+          fy("10-Q", "0000950170-24-089330", "2024-08-01", 21_917_000, ...y23), fy("10-Q", "0000950170-24-125387", "2024-11-12", 21_917_000, ...y23)] },
+    });
+    const { rows } = await frames({ limit: 1 });
+    expect(rows[0]).toMatchObject({ value: 21_917_000, check: "disputed" });
+    expect(rows[0].note).toMatch(/^The 10-K\/A filed 2024-03-06 .* reports -21,917,000/);
+  });
+
+  it("flags 10-Ks that disagree on the sign, whatever the size", async () => {
+    stubSec({
+      814585: { name: "MBIA Inc.", frame: { accn: "0001193125-26-076834", val: 435_000_000, start: y24[0], end: y24[1] },
+        facts: [fy("10-K", "0000950170-25-029081", "2025-02-27", -447_000_000, ...y24), fy("10-K", "0001193125-26-076834", "2026-02-26", 435_000_000, ...y24)] },
+    });
+    const { rows } = await frames({ limit: 1 });
+    expect(rows[0]).toMatchObject({ value: 435_000_000, form: "10-K", check: "disputed" });
+    expect(rows[0].note).toMatch(/reports -447,000,000 for this period, the opposite sign/);
+  });
+
+  it("doesn't flag a value that matches every 10-K when only a 10-Q has the sign wrong", async () => {
+    stubSec({
+      1983736: { name: "EVA LIVE INC.", frame: { accn: "0001493152-26-051766", val: -3_753_268, start: y24[0], end: y24[1] },
+        facts: [fy("10-K", "0001641172-25-004026", "2025-04-14", -3_753_268, ...y24), fy("10-K", "0001493152-26-010305", "2026-03-16", -3_753_268, ...y24),
+          fy("10-Q", "0001493152-26-035818", "2026-08-03", 3_753_268, ...y24), fy("10-Q", "0001493152-26-051766", "2026-11-13", -3_753_268, ...y24)] },
+    });
+    const { rows } = await frames({ limit: 1 });
+    expect(rows[0]).toMatchObject({ value: -3_753_268, check: "filed" });
+    expect(rows[0].note ?? null).toBeNull();
+  });
+
+  it("compares 10-Qs with each other for a quarter no 10-K reports", async () => {
+    const q = ["2024-04-01", "2024-06-30"] as const;
+    stubSec({
+      5001: { name: "Quarter Co", frame: { accn: "0000005001-25-000020", val: 900, start: q[0], end: q[1] },
+        facts: [fy("10-Q", "0000005001-24-000010", "2024-08-01", -900, ...q), fy("10-Q", "0000005001-25-000020", "2025-08-01", 900, ...q)] },
+    });
+    expect((await frames({ limit: 1 })).rows[0]).toMatchObject({ value: 900, check: "disputed" });
+  });
+});
+
 describe("sec_company_concept", () => {
+  async function concept(facts: Fact[]) {
+    stubSec({ 1048268: { name: "IES HOLDINGS, INC.", frame: { accn: "x", val: 1 }, facts } });
+    const { tools } = await import("../src/apis/sec/tools.js");
+    const t = tools.find(x => x.name === "sec_company_concept")!;
+    return JSON.parse(await t.execute(t.parameters.parse({ cik: "1048268", concept: "NetIncomeLoss" }), {} as never) as string);
+  }
+
+  it("says when two filings differ only by scale, so it isn't read as a restatement (#57)", async () => {
+    const out = await concept([
+      // The amendment only refiled the XBRL, which had been in thousands without saying so.
+      fy("10-K", "0001193125-13-476228", "2013-12-17", -3_573, "2012-10-01", "2013-09-30"),
+      fy("10-K/A", "0001193125-14-002884", "2014-01-06", -3_573_000, "2012-10-01", "2013-09-30"),
+      // A real restatement: no note.
+      fy("10-K", "0001193125-11-346104", "2011-12-20", -37_693_000, "2010-10-01", "2011-09-30"),
+      fy("10-K/A", "0001193125-12-143671", "2012-03-30", -37_823_000, "2010-10-01", "2011-09-30"),
+    ]);
+    const [first, amended, original, restated] = out.record.annual;
+    expect(first).toMatchObject({ value: -3_573, form: "10-K" });
+    expect(first.note).toBe("The 10-K/A filed 2014-01-06 reports -3,573,000 for this period: a scale error in one of the filings, not a restatement.");
+    expect(amended.note).toBe("The 10-K filed 2013-12-17 reports -3,573 for this period: a scale error in one of the filings, not a restatement.");
+    expect(original).not.toHaveProperty("note");
+    expect(restated).not.toHaveProperty("note");
+    expect(out.summary).toContain("2 marked where filings differ only by scale or sign (see note)");
+  });
+
+  it("says when two filings differ only by sign", async () => {
+    const out = await concept([
+      fy("10-K", "0001628280-25-009088", "2025-02-28", -2_139_800_000, "2024-01-01", "2024-12-31"),
+      fy("10-Q", "0001364885-25-000011", "2025-10-31", 2_139_800_000, "2024-01-01", "2024-12-31"),
+    ]);
+    expect(out.record.annual[0].note).toBe("The 10-Q filed 2025-10-31 reports 2,139,800,000 for this period: a sign error in one of the filings, not a restatement.");
+    expect(out.record.quarterly[0].note).toMatch(/^The 10-K filed 2025-02-28 reports -2,139,800,000/);
+  });
+
+  it("doesn't compare different periods that end on the same day", async () => {
+    const out = await concept([
+      fy("10-Q", "a-1", "2025-08-01", 5_000, "2025-04-01", "2025-06-30"),
+      fy("10-Q", "a-2", "2025-08-20", 5_000_000, "2025-01-01", "2025-06-30"),
+    ]);
+    expect(out.record.quarterly.every((r: object) => !("note" in r))).toBe(true);
+    expect(out.summary).not.toContain("marked");
+  });
+
   it("reads companyfacts when companyconcept sends every unit as {} (HDFC Bank)", async () => {
     stubSec({ 1144967: { name: "HDFC BANK LIMITED", frame: { accn: "x", val: 1 }, facts: {} } },
       { companyFacts: { 1144967: [fy("20-F", "0001193125-23-177990", "2023-07-31", 6_027_900_000, "2022-04-01", "2023-03-31")] } });
