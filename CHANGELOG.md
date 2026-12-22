@@ -5,6 +5,8 @@ This file lists what upgrading requires.
 
 ## Unreleased
 
+## 2026.12.22 (2026-12-22)
+
 ### Changed behavior
 
 - **`epa_facilities` returns only major facilities by default.** `major_only` (default `true`) was silently ignored

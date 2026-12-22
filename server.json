@@ -8,13 +8,13 @@
     "source": "github"
   },
   "websiteUrl": "https://lzinga.github.io/us-gov-open-data-mcp/",
-  "version": "2026.10.8",
+  "version": "2026.12.22",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "us-gov-open-data-mcp",
-      "version": "2026.10.8",
+      "version": "2026.12.22",
       "transport": {
         "type": "stdio"
       },
