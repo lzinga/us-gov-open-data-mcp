@@ -116,10 +116,32 @@ jobs:
       - name: Publish to npm
         run: npm publish ./package/*.tgz --provenance --access public
 
+  # npm processes a new version for a few minutes before serving it. This is its own
+  # job so that "Re-run failed jobs" waits again without publishing again.
+  wait-for-npm:
+    needs: publish-npm
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Wait until npm serves the version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          VERSION="${TAG#v}"
+          for _ in $(seq 60); do
+            if [ "$(npm view "us-gov-open-data-mcp@$VERSION" version --prefer-online 2>/dev/null)" = "$VERSION" ]; then
+              echo "npm serves $VERSION after ${SECONDS}s."
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::npm still doesn't serve $VERSION after $((SECONDS / 60)) minutes. Once npmjs.com lists it, re-run the failed jobs."
+          exit 1
+
   # Install the version just published from the public registry, as users do,
   # and run it. Catches a tarball that publishes but doesn't install or start.
   verify-npm:
-    needs: publish-npm
+    needs: wait-for-npm
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -134,7 +156,7 @@ jobs:
         run: |
           VERSION="${TAG#v}"
           cd "$RUNNER_TEMP"
-          # npm can take a moment to serve a just-published version.
+          # Some of npm's servers can lag behind the one wait-for-npm asked.
           for attempt in 1 2 3 4 5; do
             if npm install --no-save --no-audit --no-fund "us-gov-open-data-mcp@$VERSION"; then break; fi
             [ "$attempt" = 5 ] && { echo "::error::us-gov-open-data-mcp@$VERSION did not install from npm"; exit 1; }
@@ -184,7 +206,7 @@ jobs:
     # List the release in the official MCP Registry as
     # io.github.lzinga/us-gov-open-data-mcp. The registry checks the npm
     # package's mcpName, so this runs once npm has the new version.
-    needs: publish-npm
+    needs: wait-for-npm
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -202,7 +224,7 @@ jobs:
         run: ./mcp-publisher login github-oidc
 
       - name: Publish server.json
-        # npm can take a moment to serve a just-published version.
+        # Some of npm's servers can lag behind the one wait-for-npm asked.
         run: |
           for attempt in 1 2 3; do
             if ./mcp-publisher publish; then exit 0; fi
