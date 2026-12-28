@@ -253,6 +253,6 @@ npm run lint        # Biome
 npm run test:smoke  # optional: live calls to the real APIs, using keys from .env
 ```
 
-Add fixture tests for your SDK functions that stub `fetch` (`tests/fema-nfip.test.ts` is a small example). If the API is worth watching for upstream changes, add a live check under `tests/smoke/`. Wrap checks that need a key in `itWithKeys(["YOUR_API_KEY"])`: they are skipped locally when the key isn't set, and fail in the weekly smoke workflow (which sets `SMOKE_STRICT=1`) until the key is added as a repository secret and passed in `.github/workflows/smoke.yml`.
+Add fixture tests for your SDK functions that stub `fetch` (`tests/fema-nfip.test.ts` is a small example). If the API is worth watching for upstream changes, add a live check under `tests/smoke/`. Wrap checks that need a key in `itWithKeys(["YOUR_API_KEY"])`: they are skipped locally when the key isn't set, and fail in the weekly smoke workflow (which sets `SMOKE_STRICT=1`) until the key is added as a repository secret and passed in `.github/workflows/smoke.yml`. If a provider's firewall turns GitHub's runners away while its API works elsewhere, add the module to `BLOCKS_GITHUB` in `tests/smoke/helpers.ts`: its live checks are skipped with a warning while the block lasts, and still fail on any other error.
 
 Then restart the MCP server (in VS Code: Ctrl+Shift+P → MCP: Restart Server). The server auto-discovers the new folder — no imports or wiring needed.

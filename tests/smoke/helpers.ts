@@ -3,7 +3,7 @@
  * keyed checks on configured credentials.
  */
 
-import { it } from "vitest";
+import { it, TestRunner } from "vitest";
 import { buildToolRegistry, type ToolRegistry } from "../../src/server/tool-registry.js";
 import { configuredEnv } from "../../src/shared/env.js";
 import type { ApiModule } from "../../src/shared/types.js";
@@ -55,11 +55,32 @@ export interface ToolResponse {
   [key: string]: unknown;
 }
 
-/** Call a tool with schema validation and return its parsed JSON response. Throws on failure. */
+/**
+ * Modules whose provider's firewall is known to turn GitHub's runners away. Their live checks are
+ * skipped while that lasts and run again once it stops. Before adding one, confirm that its API
+ * still works from another network.
+ */
+const BLOCKS_GITHUB = new Set(["eia"]); // since December 2026 (#59)
+
+/** Why a tool's error is a known firewall block instead of a broken API, or null if it isn't. */
+export function knownBlock(moduleName: string, message: string): string | null {
+  return BLOCKS_GITHUB.has(moduleName) && message.includes("firewall is probably blocking this network")
+    ? `${moduleName}: not checked, the provider's firewall blocks this network (#59)`
+    : null;
+}
+
+/** Call a tool with schema validation and return its parsed JSON response. Throws on failure, or skips the test on a known block. */
 export async function callTool(moduleName: string, toolName: string, args: Record<string, unknown> = {}): Promise<ToolResponse> {
   const reg = await moduleRegistry(moduleName);
   const res = await reg.invoke(toolName, args);
-  if (!res.ok) throw new Error(`${toolName} failed (${res.kind}): ${res.message}`);
+  if (!res.ok) {
+    const blocked = knownBlock(moduleName, res.message);
+    if (blocked) {
+      if (process.env.GITHUB_ACTIONS) console.log(`::warning::${blocked}`);
+      TestRunner.getCurrentTest()?.context.skip(blocked);
+    }
+    throw new Error(`${toolName} failed (${res.kind}): ${res.message}`);
+  }
   const text = typeof res.result === "string" ? res.result : JSON.stringify(res.result);
   return JSON.parse(text) as ToolResponse;
 }
